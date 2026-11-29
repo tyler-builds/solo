@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tyler-builds/solo/internal/git"
 	"github.com/tyler-builds/solo/internal/store"
 )
 
@@ -262,4 +263,31 @@ func cardEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	return e
+}
+
+// A card on a repository with no commits yet, as git init leaves one, has no branch to start a
+// worktree from, so it works directly in the folder, like one outside git.
+func TestCardOnRepoWithNoCommits(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	fresh := filepath.Join(e.root, "fresh")
+	os.MkdirAll(fresh, 0o755)
+	if _, err := git.Run(ctx, fresh, "init", "-q", "-b", "master"); err != nil {
+		t.Fatal(err)
+	}
+	e.c.RescanRepos()
+	v, err := e.c.CreateWorker(ctx, WorkerSpec{Repo: "fresh", Title: "Hello", Prompt: "write hello.txt hi there", FromUser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = waitStatus(t, e.c, v.ID, StatusIdle)
+	if !v.InPlace || v.HasWorktree || v.Branch != "" || v.Error != "" {
+		t.Fatalf("thread %+v", v)
+	}
+	if b, err := os.ReadFile(filepath.Join(fresh, "hello.txt")); err != nil || string(b) != "hi there\n" {
+		t.Fatalf("hello.txt %q %v", b, err)
+	}
+	if _, err := e.c.CreateWorker(ctx, WorkerSpec{Repos: []string{"fresh", "proj"}, Prompt: "both", FromUser: true}); err == nil || !strings.Contains(err.Error(), "no commits") {
+		t.Fatalf("across fresh and proj: %v", err)
+	}
 }

@@ -395,7 +395,7 @@ func (a *App) threadPanel(ctx *ui.Context) ui.Element {
 		}
 		meta = meta.Child(repo)
 		if th.InPlace {
-			meta = meta.Child(ui.Div().Tooltip("This folder isn't in git, so the thread edits it directly: no separate copy, diff or merge. Settings › General can put it in git.").
+			meta = meta.Child(ui.Div().Tooltip("This folder isn't in git, or has no commits yet, so the thread edits it directly: no separate copy, diff or merge. Settings › General can put a folder in git, and a first commit gives each thread its own copy.").
 				Child(subtle(ctx, "not in git")))
 		}
 	}
