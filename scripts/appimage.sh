@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Builds dist/Solo-x86_64.AppImage: the Go app. Claude Code isn't bundled: Solo runs the user's own (see
 # agent.FindClaude).
-# Needs go and mksquashfs. The AppImage runtime is downloaded once into
+# Needs go, mksquashfs and readelf. The AppImage runtime is downloaded once into
 # ~/.cache/solo-build, or taken from $APPIMAGE_RUNTIME.
+# A release build (VERSION set) says in its update information that its updates are the AppImage of
+# Solo's latest GitHub release, so that an app store such as uas updates it. A local build says
+# nothing, so that one is not replaced by a release.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -61,5 +64,18 @@ rm -f "$out" "$dist/solo.squashfs"
 mksquashfs "$appdir" "$dist/solo.squashfs" -root-owned -noappend -comp zstd -quiet
 cat "$runtime" "$dist/solo.squashfs" >"$out"
 chmod +x "$out"
+
+if [ -n "${VERSION:-}" ]; then
+	# The runtime keeps the update information in its .upd_info section, zeroed. The runtime comes first in
+	# the AppImage, so the section is at the same offset there.
+	info="gh-releases-direct|tyler-builds|solo|latest|Solo-*-x86_64.AppImage"
+	read -r offset size < <(readelf -S -W "$runtime" |
+		sed -n 's/.*\] \.upd_info  *PROGBITS  *[0-9a-f]*  *\([0-9a-f]*\)  *\([0-9a-f]*\) .*/\1 \2/p')
+	if [ -z "${offset:-}" ] || [ "${#info}" -ge $((16#$size)) ]; then
+		echo "the AppImage runtime has no .upd_info section that fits the update information" >&2
+		exit 1
+	fi
+	printf '%s' "$info" | dd of="$out" bs=1 seek=$((16#$offset)) conv=notrunc status=none
+fi
 rm "$dist/solo.squashfs"
 echo "$out ($(du -h "$out" | cut -f1))"
