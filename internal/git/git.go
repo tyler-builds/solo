@@ -660,6 +660,13 @@ func IsRepo(dir string) bool {
 	return err == nil && out == "true"
 }
 
+// HasCommits reports whether the repository has any commit, on any branch. A repository just made
+// with git init has none, so there is nothing to start a worktree from.
+func HasCommits(ctx context.Context, repo string) bool {
+	out, err := Run(ctx, repo, "rev-list", "-n", "1", "--all")
+	return err == nil && out != ""
+}
+
 // Base is where a new worktree starts.
 type Base struct {
 	Ref    string // what to start from: "origin/main" after a fetch, or a local branch

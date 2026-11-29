@@ -255,7 +255,9 @@ func (c *Core) Items(ctx context.Context, threadID string, limit int) ([]Item, e
 // CreateWorker creates a worker thread and starts it.
 func (c *Core) CreateWorker(ctx context.Context, spec WorkerSpec) (ThreadView, error) {
 	var repos []string
-	inPlace := "" // a folder outside git the thread works in directly
+	// inPlace is a folder the thread works in directly: one outside git, or a repository with no
+	// commits yet, which has nothing to start a worktree from.
+	inPlace := ""
 	for _, name := range append([]string{spec.Repo}, spec.Repos...) {
 		if strings.TrimSpace(name) == "" {
 			continue
@@ -267,6 +269,8 @@ func (c *Core) CreateWorker(ctx context.Context, spec WorkerSpec) (ThreadView, e
 				return ThreadView{}, err
 			}
 			repo, inPlace = dir, dir
+		} else if !git.HasCommits(ctx, repo) {
+			inPlace = repo
 		}
 		if !slices.Contains(repos, repo) {
 			repos = append(repos, repo)
@@ -276,6 +280,9 @@ func (c *Core) CreateWorker(ctx context.Context, spec WorkerSpec) (ThreadView, e
 		return ThreadView{}, errors.New("a worker needs a repository")
 	}
 	if inPlace != "" && len(repos) > 1 {
+		if git.IsRepo(inPlace) {
+			return ThreadView{}, fmt.Errorf("%s has no commits yet, so a thread can only work in it alone; commit to it to include it with other repositories", filepath.Base(inPlace))
+		}
 		return ThreadView{}, fmt.Errorf("%s isn't in git, so a thread can only work in it alone; put it in git (init_repo) to include it with other repositories", filepath.Base(inPlace))
 	}
 	if strings.TrimSpace(spec.Prompt) == "" {
@@ -425,7 +432,11 @@ func (c *Core) startWorker(id string) {
 	c.mu.Unlock()
 
 	if inPlace && !row.HasTranscript {
-		c.addNotice(id, "info", fmt.Sprintf("Working directly in %s. It isn't in git, so there's no separate copy, diff or merge.", tildeDir(repos[0])))
+		why := "It isn't in git"
+		if git.IsRepo(repos[0]) {
+			why = "Its repository has no commits yet"
+		}
+		c.addNotice(id, "info", fmt.Sprintf("Working directly in %s. %s, so there's no separate copy, diff or merge.", tildeDir(repos[0]), why))
 	}
 	if !started && !inPlace {
 		// One branch name for every repository, from the latest commit of each one's default branch (or
