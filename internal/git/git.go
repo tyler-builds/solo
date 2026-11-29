@@ -660,10 +660,12 @@ func IsRepo(dir string) bool {
 	return err == nil && out == "true"
 }
 
-// HasCommits reports whether the repository has any commit, on any branch. A repository just made
-// with git init has none, so there is nothing to start a worktree from.
+// HasCommits reports whether the repository has a branch with a commit, locally or on a remote. A
+// repository just made with git init has none, so there is nothing to start a worktree from. Commits
+// under other refs, such as the checkpoints other tools keep under refs/<tool>/, don't count: a
+// worktree starts from a branch.
 func HasCommits(ctx context.Context, repo string) bool {
-	out, err := Run(ctx, repo, "rev-list", "-n", "1", "--all")
+	out, err := Run(ctx, repo, "for-each-ref", "--count=1", "--format=%(objectname)", "refs/heads", "refs/remotes")
 	return err == nil && out != ""
 }
 
