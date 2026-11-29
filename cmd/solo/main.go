@@ -10,12 +10,15 @@ import (
 	"runtime"
 
 	"github.com/tyler-builds/jamb/app"
+	"github.com/tyler-builds/jamb/update"
 
+	"github.com/tyler-builds/solo/internal/api"
 	"github.com/tyler-builds/solo/internal/core"
 	"github.com/tyler-builds/solo/internal/gui"
 	"github.com/tyler-builds/solo/internal/orchestrator"
 	"github.com/tyler-builds/solo/internal/remote/host"
 	"github.com/tyler-builds/solo/internal/secrets"
+	"github.com/tyler-builds/solo/internal/version"
 )
 
 func main() {
@@ -26,6 +29,8 @@ func main() {
 }
 
 func run() error {
+	// Started by an update: the Solo that installed it quits first, since one runs at a time.
+	update.WaitForPrevious()
 	dataDir := core.DefaultDataDir()
 	// The folder and the log are the user's alone: they hold conversations, attachments and, with
 	// remote access, the keys of paired devices. Folders made by earlier versions are tightened.
@@ -66,6 +71,19 @@ func run() error {
 	live := gui.Live{Core: c, O: o}
 	g := gui.New(live)
 	defer g.Close()
+	// Updates: looked for in the background when the window comes to the front. Windows installs them
+	// on a restart; an AppImage's manager installs its own. A build between releases has none.
+	ucfg := update.Config{Source: &update.GitHub{Repo: "tyler-builds/solo"}, Name: "Solo", Current: version.Version, Dir: filepath.Join(dataDir, "update"),
+		OnError: func(err error) { log.Info("update: check failed", "err", err) }}
+	if exe, err := os.Executable(); err == nil {
+		if ucfg.Method = update.Detect(exe); ucfg.Method != update.Notify {
+			ucfg.Exe = exe
+		}
+	}
+	if u := update.New(ucfg); u != nil {
+		g.Updates = updates{u}
+	}
+	g.QuitApp = app.Quit
 	// Remote access: off until the user sets it up in Settings. A failure here leaves the app usable.
 	remote, err := host.New(host.Config{Dir: dataDir, Backend: live, Log: log, Notify: func(title, body string) {
 		if err := app.Notify(app.Notification{Title: title, Body: body, Tag: "solo-remote"}); err != nil {
@@ -133,4 +151,12 @@ func shortTag(threadID string) string {
 		return threadID[:36]
 	}
 	return threadID
+}
+
+// updates is jamb's updater as the UI's api.Updates.
+type updates struct{ *update.Updater }
+
+func (u updates) State() api.UpdateState {
+	s := u.Updater.State()
+	return api.UpdateState{Version: s.Version, URL: s.URL, Ready: s.Ready}
 }

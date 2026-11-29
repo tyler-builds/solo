@@ -100,6 +100,9 @@ func (a *App) windowFocus(focused bool) {
 	if focused && a.ClearNotifications != nil {
 		go a.ClearNotifications()
 	}
+	if focused && a.Updates != nil {
+		a.Updates.Check() // in the background, and at most every few minutes
+	}
 }
 
 // prBody names a thread's pull request in a notification: "PR #142 in api".
