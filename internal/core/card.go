@@ -22,6 +22,10 @@ package core
 // the lead's turn is over, so the builder never works while a lead is still running things in the same
 // worktree. The user reads only reviews, and never talks to the builder directly. Solo's own
 // conversation hears nothing about cards.
+//
+// A card in a folder that isn't in git, or has no commits yet, works in the folder itself (Part.InPlace),
+// with no branch to diff. Solo snapshots the folder before the builder starts (snapshotInPlace) and again
+// at each review, in a repository of its own (git.Snapshots), and the reviewer compares the two.
 
 import (
 	"context"
@@ -123,11 +127,16 @@ func (c *Core) leadParams(row store.Thread) agent.OpenParams {
 	dir := ""
 	var cs CardState
 	_ = json.Unmarshal([]byte(row.Card), &cs)
+	inPlace := false
 	if b := c.threads[cs.Builder]; b != nil {
-		dir = c.sessionDir(b.row)
+		dir, inPlace = c.sessionDir(b.row), b.inPlace()
 	}
 	s := c.settings
 	c.mu.Unlock()
+	instructions := leadInstructions(s, cs.Role)
+	if inPlace {
+		instructions += inPlaceLeadNote
+	}
 	return agent.OpenParams{
 		SessionID:    row.SessionID,
 		Resume:       row.HasTranscript,
@@ -135,7 +144,7 @@ func (c *Core) leadParams(row store.Thread) agent.OpenParams {
 		Model:        row.Model,
 		Effort:       row.Effort,
 		Title:        "Lead: " + row.Title,
-		SystemAppend: leadInstructions(s, cs.Role),
+		SystemAppend: instructions,
 		// It runs tests, builds and linters with Bash, as a worker does, but has no tools that edit;
 		// its prompt asks it to leave the worktree as it found it.
 		PermissionMode: agent.PermissionBypass,
@@ -150,6 +159,55 @@ func (c *Core) leadParams(row store.Thread) agent.OpenParams {
 // leadInstructions are a card lead's instructions: its prompt (Settings.CardPrompt). What moves the card
 // is in its tools' descriptions (cardTools), so a prompt the user rewrote can't break it.
 func leadInstructions(s Settings, role string) string { return s.CardPrompt(role) }
+
+// inPlaceLeadNote follows a lead's prompt on a card that works in the folder itself, which the prompts
+// (the user's too) assume is a worktree on a branch.
+const inPlaceLeadNote = `
+
+This card works directly in the user's folder, not in a git worktree: there is no branch, the builder doesn't commit, and nothing is merged; its edits change the user's files at once. Where the instructions above speak of the worktree, the branch, its git history or commits, go by this instead. Solo snapshots the folder before the builder starts and again when its work comes to you, and gives you the git commands that compare the two snapshots. Don't run other git commands in the folder: it may not be in git, or have no commits.`
+
+// snapPrefix is where a thread's snapshots are named, in its folder's snapshot repository.
+func snapPrefix(threadID string) string { return "refs/solo/" + threadID + "/" }
+
+// snapshotInPlace snapshots the folder an in-place card works in, before its builder starts, and keeps
+// it as the part's Snapshot: the card's changes are since then.
+func (c *Core) snapshotInPlace(id, folder string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	commit, err := c.snaps.Take(ctx, folder, snapPrefix(id)+"start")
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	t := c.threads[id]
+	if t == nil || !t.inPlace() {
+		c.mu.Unlock()
+		return nil
+	}
+	t.parts[0].Snapshot = commit
+	err = c.saveLocked(t)
+	v := c.viewLocked(t)
+	c.mu.Unlock()
+	c.notify(Change{Kind: ChangeThread, ThreadID: id, PrevStatus: v.Status, Status: v.Status})
+	return err
+}
+
+// reviewSnapshot says how the reviewer sees what an in-place card changed: the commands comparing the
+// snapshot from before the builder started with one taken now.
+func (c *Core) reviewSnapshot(builderID, folder, start string) string {
+	if start == "" {
+		return fmt.Sprintf("It works directly in %s, with no branch, and there is no snapshot of the folder from before it started: review the files its report names.\n", folder)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	now, err := c.snaps.Take(ctx, folder, snapPrefix(builderID)+"review")
+	if err != nil {
+		return fmt.Sprintf("It works directly in %s, with no branch, and Solo couldn't snapshot the folder now (%v): review the files its report names.\n", folder, err)
+	}
+	gd := c.snaps.GitDir(folder)
+	return fmt.Sprintf("It works directly in %s, with no branch or commits. Solo snapshotted the folder before the work started and again now, in a git repository of its own. Review the work: git --git-dir='%s' diff --stat %s %s, then git --git-dir='%s' diff %s %s, and the files themselves. The snapshots leave out what the folder's .gitignore ignores; edits the user or their tools made in the folder meanwhile show up too.\n",
+		folder, gd, start, now, gd, start, now)
+}
 
 // leadReply is what a lead's turn ended with: the action of its card tool call.
 type leadReply struct {
@@ -494,6 +552,10 @@ func (c *Core) cardSettled(id string) {
 	phase := cs.Phase
 	report, errText, base := t.row.Summary, t.row.Error, t.row.BaseCommit
 	rounds, ask, brief, files := cs.Rounds, cs.Ask, cs.Brief, cs.AskFiles
+	var folder, start string
+	if b.inPlace() {
+		folder, start = b.parts[0].Repo, b.parts[0].Snapshot
+	}
 	c.mu.Unlock()
 	if phase != CardBuilding {
 		return
@@ -526,7 +588,10 @@ func (c *Core) cardSettled(id string) {
 		fmt.Fprintf(&b2, "The builder was last told:\n\n%s\n\n", clipText(strings.TrimSpace(brief), 4000))
 	}
 	fmt.Fprintf(&b2, "The builder %s. Its report:\n\n%s\n\n", state, clipText(strings.TrimSpace(report), 6000))
-	if base != "" {
+	switch {
+	case folder != "":
+		b2.WriteString(c.reviewSnapshot(builderID, folder, start))
+	case base != "":
 		fmt.Fprintf(&b2, "Its branch started from commit %s. Review the work: git status, git log %s..HEAD, git diff %s.\n", base, base, base)
 	}
 	if rounds < cardMaxRounds {

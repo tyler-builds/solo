@@ -65,7 +65,8 @@ type Core struct {
 	bySession map[string]*thread
 	jobs      map[string]chan agent.Event // one-off sessions (the PR text agent): their turn ends, by session
 	repos     []string
-	plain     []string // folders searched that aren't repositories (git.ScanAll)
+	plain     []string       // folders searched that aren't repositories (git.ScanAll)
+	snaps     *git.Snapshots // snapshots of folders that cards edit in place (Part.Snapshot)
 	subs      map[int]func(Change)
 	nextSub   int
 	tools     ToolHandler
@@ -146,6 +147,7 @@ func New(cfg Config) (*Core, error) {
 		settings:  DefaultSettings(),
 		threads:   map[string]*thread{},
 		bySession: map[string]*thread{},
+		snaps:     &git.Snapshots{Dir: filepath.Join(cfg.DataDir, "snapshots")},
 		jobs:      map[string]chan agent.Event{},
 		subs:      map[int]func(Change){},
 		forges:    map[string]forge.Kind{},

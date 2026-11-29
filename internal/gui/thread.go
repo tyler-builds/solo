@@ -267,11 +267,15 @@ type changeData struct {
 	diff  string
 }
 
+// hasChanges reports whether a thread's changes can be shown: those of its worktree, or of a folder it
+// works in directly since Solo's snapshot of it.
+func hasChanges(th core.ThreadView) bool { return th.HasWorktree || th.HasSnapshot }
+
 // changes loads a worker's changes, again whenever the thread changes.
 func (a *App) changes(ctx *ui.Context, th core.ThreadView) ui.QueryResult[changeData] {
 	key := fmt.Sprintf("changes:%s:%s:%d", th.ID, th.Status, th.UpdatedAt.UnixMilli())
 	return ui.Query(ctx, key, func(c context.Context) (changeData, error) {
-		if !th.HasWorktree {
+		if !hasChanges(th) {
 			return changeData{}, nil
 		}
 		files, err := a.b.Changes(c, th.ID)
@@ -429,8 +433,8 @@ func (a *App) threadPanel(ctx *ui.Context) ui.Element {
 		changesLabel = fmt.Sprintf("Changes · %d", n)
 	}
 	tabList := []ui.Tab[string]{{Value: "conversation", Label: "Conversation"}}
-	if !th.InPlace { // nothing to diff against outside git
-		tabList = append(tabList, ui.Tab[string]{Value: "changes", Label: changesLabel, Disabled: !th.HasWorktree})
+	if !th.InPlace || th.HasSnapshot { // outside git, only a snapshot gives something to diff against
+		tabList = append(tabList, ui.Tab[string]{Value: "changes", Label: changesLabel, Disabled: !hasChanges(th)})
 	}
 	tabs := ui.Div().Row().Align(ui.Center).PaddingX(space4).Shrink(0).
 		BorderEdges(ui.Edges{Bottom: 1}, t.Border).
@@ -443,7 +447,7 @@ func (a *App) threadPanel(ctx *ui.Context) ui.Element {
 	}
 
 	var content ui.Element
-	if tab == "changes" && th.HasWorktree {
+	if tab == "changes" && hasChanges(th) {
 		content = a.changesView(ctx, th, res)
 	} else {
 		items := a.itemsOf(id).Get()

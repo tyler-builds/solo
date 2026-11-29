@@ -116,8 +116,11 @@ type ThreadView struct {
 	// theirs. "" without a worktree.
 	Dir string
 	// InPlace: it works directly in a folder that isn't in git (Part.InPlace), so there is nothing to
-	// review or merge; the user marks it done when it has done its work.
+	// merge; the user marks it done when it has done its work.
 	InPlace bool
+	// HasSnapshot: it works in place, and a snapshot of the folder from before it started
+	// (Part.Snapshot) shows what it changed, as Changes and Diff do for a worktree.
+	HasSnapshot bool
 	// Parts are the repositories it works in, each with its branch and pull request. The fields above
 	// sum them up: Changed adds them, the Can flags hold when any part can, and Forge and PR are the
 	// first part's, set only when there is one part.
@@ -234,9 +237,12 @@ type Part struct {
 	BaseBranch string    `json:"baseBranch,omitempty"`
 	BaseCommit string    `json:"baseCommit,omitempty"`
 	PR         *forge.PR `json:"pr,omitempty"`
-	// InPlace: Repo isn't in git, so the worker works directly in it, as t3code does: no worktree,
-	// branch, diff or merge, and nothing of it is ever removed.
+	// InPlace: Repo isn't in git (or has no commits), so the worker works directly in it, as t3code
+	// does: no worktree, branch or merge, and nothing of it is ever removed.
 	InPlace bool `json:"inPlace,omitempty"`
+	// Snapshot, of a part in place: the snapshot of the folder (git.Snapshots) taken before a card's
+	// builder started, which its diff is against. "" when there is none.
+	Snapshot string `json:"snapshot,omitempty"`
 }
 
 // PartView is a snapshot of a Part, with what can be done with it.

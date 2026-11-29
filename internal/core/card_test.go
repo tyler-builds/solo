@@ -266,9 +266,10 @@ func cardEnv(t *testing.T) *env {
 }
 
 // A card on a repository with no commits yet, as git init leaves one, has no branch to start a
-// worktree from, so it works directly in the folder, like one outside git.
+// worktree from, so it works directly in the folder, like one outside git. Its leads still brief and
+// review it: the reviewer compares snapshots of the folder, which Changes and Diff show too.
 func TestCardOnRepoWithNoCommits(t *testing.T) {
-	e := newEnv(t)
+	e := cardEnv(t)
 	ctx := context.Background()
 	fresh := filepath.Join(e.root, "fresh")
 	os.MkdirAll(fresh, 0o755)
@@ -289,14 +290,57 @@ func TestCardOnRepoWithNoCommits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v = waitStatus(t, e.c, v.ID, StatusIdle)
-	if !v.InPlace || v.HasWorktree || v.Branch != "" || v.Error != "" {
+	if v.Card == nil || v.Card.Lead == "" {
+		t.Fatalf("an in-place card without a lead: %+v", v.Card)
+	}
+	v = waitCard(t, e.c, v.ID, reviewed)
+	if !v.InPlace || v.HasWorktree || v.Branch != "" || v.Error != "" || !v.HasSnapshot {
 		t.Fatalf("thread %+v", v)
+	}
+	if v.Card.Review != "✓ Reviewed: wrote hello.txt" {
+		t.Fatalf("card %+v", v.Card)
 	}
 	if b, err := os.ReadFile(filepath.Join(fresh, "hello.txt")); err != nil || string(b) != "hi there\n" {
 		t.Fatalf("hello.txt %q %v", b, err)
 	}
+	ritems, _ := e.c.Items(ctx, v.Card.Reviewer, 0)
+	var told UserData
+	for _, it := range ritems {
+		if it.Kind == ItemUser {
+			it.Decode(&told)
+			break
+		}
+	}
+	gitDir := e.c.snaps.GitDir(fresh)
+	if !strings.Contains(told.Text, "git --git-dir='"+gitDir+"' diff "+v.Parts[0].Snapshot+" ") {
+		t.Fatalf("the reviewer wasn't told how to see the changes:\n%s", told.Text)
+	}
+	fc, err := e.c.Changes(ctx, v.ID)
+	if err != nil || len(fc) != 1 || fc[0].Path != "hello.txt" || fc[0].Status != "A" {
+		t.Fatalf("changes %+v %v", fc, err)
+	}
+	if d, err := e.c.Diff(ctx, v.ID); err != nil || !strings.Contains(d, "+hi there") {
+		t.Fatalf("diff %q %v", d, err)
+	}
+	// The snapshots are Solo's own: the repository still has only T3's ref, and no commits.
+	if refs, _ := git.Run(ctx, fresh, "for-each-ref", "--format=%(refname)"); refs != "refs/t3/checkpoints/0" {
+		t.Fatalf("the repository's refs: %s", refs)
+	}
+	waitCard(t, e.c, v.ID, func(v ThreadView) bool { return v.Changed == 1 })
 	if _, err := e.c.CreateWorker(ctx, WorkerSpec{Repos: []string{"fresh", "proj"}, Prompt: "both", FromUser: true}); err == nil || !strings.Contains(err.Error(), "no commits") {
 		t.Fatalf("across fresh and proj: %v", err)
+	}
+	// Done drops the card's snapshots; the folder keeps its work.
+	if err := e.c.Done(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.Run(ctx, fresh, "--git-dir="+gitDir, "rev-parse", "--verify", "-q", "refs/solo/"+v.ID+"/start"); err == nil {
+		t.Fatal("the snapshot outlived the card")
+	}
+	if v, _ := e.c.Thread(v.ID); v.HasSnapshot {
+		t.Fatal("a done card still has a snapshot")
+	}
+	if _, err := os.Stat(filepath.Join(fresh, "hello.txt")); err != nil {
+		t.Fatal("Done touched the folder:", err)
 	}
 }
