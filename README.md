@@ -48,6 +48,13 @@ Releases: push a tag such as `v0.2.0` and `.github/workflows/release.yml` tests,
 publishes them as a GitHub release (a tag with a suffix, such as `v0.2.0-beta.1`, is a pre-release).
 Running the workflow by hand builds them as an artifact without releasing.
 
+Updates: a released Solo looks for a newer release whenever its window comes to the front, in the
+background and at most every ten minutes (jamb's `update` package). On Windows it downloads the release,
+checks it against `SHA256SUMS`, and a "Restart to update" button in the title bar installs it (the
+installer, silently, or the zip's `solo.exe`). Elsewhere the title bar only says a newer Solo is out: the
+AppImage embeds its update information, so Gear Lever, AppImageUpdate or uas update it. A build between
+releases doesn't look.
+
 ## Develop
 
 ```

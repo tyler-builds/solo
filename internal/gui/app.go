@@ -163,6 +163,14 @@ type App struct {
 	focusGained *ui.Signal[int]                 // counts the times the window came to the front
 	hints       hintState
 
+	// Updates finds a newer Solo, and on Windows installs it; nil, as in a web page, leaves updates out.
+	// QuitApp quits Solo, for the restart that installs an update. Set both before Run (update.go).
+	Updates      api.Updates
+	QuitApp      func()
+	update       *ui.Signal[api.UpdateState]
+	updating     *ui.Signal[bool] // Install is running
+	unsubUpdates func()
+
 	// Notify shows a desktop notification; nil shows none. Set it before Run.
 	Notify func(Notification)
 	// ClearNotifications removes the notifications Solo has shown. It runs off the UI thread.
@@ -232,6 +240,8 @@ func New(b Backend) *App {
 		imgVer:          ui.NewSignal(0),
 		remoteState:     ui.NewSignal(api.RemoteState{}),
 		remoteTick:      ui.NewSignal(0),
+		update:          ui.NewSignal(api.UpdateState{}),
+		updating:        ui.NewSignal(false),
 		items:           map[string]*ui.Signal[[]core.Item]{},
 		views:           map[string]*ui.Signal[core.ThreadView]{},
 		rows:            map[string]*rowCache{},
@@ -264,6 +274,9 @@ func (a *App) Close() {
 	a.unsub()
 	if a.unsubRemote != nil {
 		a.unsubRemote()
+	}
+	if a.unsubUpdates != nil {
+		a.unsubUpdates()
 	}
 	a.closing.Do(func() { close(a.quit) })
 }
@@ -696,6 +709,7 @@ func (a *App) Root(ctx *ui.Context) ui.Element {
 				post(func() { a.remoteState.Set(st) })
 			})
 		}
+		a.watchUpdates(ctx.Post)
 		// Pick up what changed before the window existed, and from now on.
 		a.dirtyAll = true
 		go a.refresher()
@@ -771,6 +785,9 @@ func (a *App) titleBar(ctx *ui.Context) ui.Element {
 		}
 		trailing = append(trailing, ui.Div().Tooltip("Spent across threads").Child(subtle(ctx, fmt.Sprintf("$%.2f", cost))))
 	}
+	if u := a.updateButton(ctx); u != nil {
+		trailing = append(trailing, u)
+	}
 	trailing = append(trailing, a.viewToggle(ctx))
 	trailing = append(trailing, ui.IconButton(icons.Settings).Ghost().Small().Label("Settings").Tooltip("Settings").
 		Key("open-settings").OnClick(func() { a.settings.Set(true) }))
@@ -822,6 +839,9 @@ func (a *App) compactBar(ctx *ui.Context) ui.Element {
 			Child(ui.Text("Solo").FontSize(14).Semibold().NoWrap()).
 			Child(ui.Component(a.orchBarState))
 		trailing = append(trailing, a.viewToggle(ctx))
+	}
+	if u := a.updateButton(ctx); u != nil {
+		trailing = append([]ui.Element{u}, trailing...)
 	}
 	return ui.TitleBar().Height(ui.Px(48)).
 		Child(ui.Div().Row().Align(ui.Center).Gap(space2).PaddingLeft(space1).Shrink(1).MinWidth(ui.Px(0)).
