@@ -275,6 +275,15 @@ func TestCardOnRepoWithNoCommits(t *testing.T) {
 	if _, err := git.Run(ctx, fresh, "init", "-q", "-b", "master"); err != nil {
 		t.Fatal(err)
 	}
+	// A commit outside any branch, as T3 Code keeps its checkpoints, isn't one to start a worktree from.
+	const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+	checkpoint, err := git.Run(ctx, fresh, "-c", "user.name=T3", "-c", "user.email=t3@example.com", "commit-tree", emptyTree, "-m", "checkpoint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.Run(ctx, fresh, "update-ref", "refs/t3/checkpoints/0", checkpoint); err != nil {
+		t.Fatal(err)
+	}
 	e.c.RescanRepos()
 	v, err := e.c.CreateWorker(ctx, WorkerSpec{Repo: "fresh", Title: "Hello", Prompt: "write hello.txt hi there", FromUser: true})
 	if err != nil {
