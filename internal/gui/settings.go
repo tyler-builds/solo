@@ -157,12 +157,13 @@ func placeholderFor(detected, what string) string {
 }
 
 // fallbackModels are offered until Claude Code reports its own list.
-var fallbackModels = []ui.Option[string]{
-	{Value: "opus", Label: "Opus"},
-	{Value: "sonnet", Label: "Sonnet"},
-	{Value: "haiku", Label: "Haiku"},
-	{Value: "fable", Label: "Fable"},
-}
+var fallbackModels = func() []ui.Option[string] {
+	var out []ui.Option[string]
+	for _, m := range core.ModelAliases {
+		out = append(out, ui.Option[string]{Value: m, Label: strings.ToUpper(m[:1]) + m[1:]})
+	}
+	return out
+}()
 
 // modelChoices are the models Claude Code offers, keeping the current choice even when it's not
 // listed.
@@ -189,7 +190,7 @@ func modelChoices(models []agent.ModelInfo, current string) []ui.Option[string] 
 
 // effortChoices are Default plus the effort levels the model takes.
 func effortChoices(models []agent.ModelInfo, model, current string) []ui.Option[string] {
-	levels := []string{"low", "medium", "high", "xhigh", "max"}
+	levels := core.EffortLevels
 	for _, m := range models {
 		if m.Value == model && len(m.EffortLevels) > 0 {
 			levels = m.EffortLevels

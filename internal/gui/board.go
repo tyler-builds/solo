@@ -412,6 +412,9 @@ func (a *App) boardCard(ctx *ui.Context, th core.ThreadView, col string) ui.Elem
 		Child(a.cardFold(ctx, th, false))
 
 	meta := []string{repoLabel(th)}
+	if m := builderModel(th, a.cfg.Get()); m != "" {
+		meta = append(meta, m)
+	}
 	if th.Changed > 0 {
 		meta = append(meta, plural(th.Changed, "file"))
 	}

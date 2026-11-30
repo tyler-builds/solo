@@ -223,6 +223,137 @@ func TestLeadToolChecks(t *testing.T) {
 	}
 }
 
+// A brief that names a model and effort (the user asked for them) puts the builder on them before its
+// first turn: its session starts on them. A later brief from a reply changes the model again, keeping
+// the effort when it names none.
+func TestCardBriefSetsBuilderModel(t *testing.T) {
+	e := cardEnv(t)
+	ctx := context.Background()
+	e.c.UpdateSettings(func(s *Settings) { s.WorkerModel = "sonnet" })
+	v, err := e.c.CreateWorker(ctx, WorkerSpec{Repo: "proj", Prompt: "model:Fable/High write hello.txt hi there", FromUser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = waitCard(t, e.c, v.ID, reviewed)
+	if v.Model != "fable" || v.Effort != "high" || v.ActualModel != "fable" || v.Card.Brief != "write hello.txt hi there" {
+		t.Fatalf("builder on %s/%s (session %s), brief %q", v.Model, v.Effort, v.ActualModel, v.Card.Brief)
+	}
+	if p := e.c.openParams(v.Thread); p.Model != "fable" || p.Effort != "high" {
+		t.Fatalf("builder's session params %s/%s", p.Model, p.Effort)
+	}
+	if _, err := os.Stat(filepath.Join(v.WorktreePath, "hello.txt")); err != nil {
+		t.Fatal("the builder didn't write the file:", err)
+	}
+
+	if err := e.c.Send(ctx, v.ID, "model:haiku write more.txt again"); err != nil {
+		t.Fatal(err)
+	}
+	v = waitCard(t, e.c, v.ID, func(v ThreadView) bool { return reviewed(v) && strings.Contains(v.Card.Review, "more.txt") })
+	if v.Model != "haiku" || v.Effort != "high" || v.ActualModel != "haiku" {
+		t.Fatalf("builder after the reply on %s/%s (session %s)", v.Model, v.Effort, v.ActualModel)
+	}
+}
+
+// With no model named, the builder runs on Settings' worker model.
+func TestCardBriefKeepsSettingsModel(t *testing.T) {
+	e := cardEnv(t)
+	e.c.UpdateSettings(func(s *Settings) { s.WorkerModel, s.WorkerEffort = "sonnet", "medium" })
+	v, err := e.c.CreateWorker(context.Background(), WorkerSpec{Repo: "proj", Prompt: "write hello.txt hi there", FromUser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = waitCard(t, e.c, v.ID, reviewed)
+	if p := e.c.openParams(v.Thread); v.Model != "sonnet" || v.Effort != "" || v.ActualModel != "sonnet" || p.Effort != "medium" {
+		t.Fatalf("builder on %s/%s (session %s, effort %s)", v.Model, v.Effort, v.ActualModel, p.Effort)
+	}
+}
+
+// A model or effort Solo doesn't take is a tool error that queues nothing: the builder never starts.
+func TestCardBriefBadModel(t *testing.T) {
+	e := cardEnv(t)
+	e.c.UpdateSettings(func(s *Settings) { s.WorkerModel = "sonnet" })
+	v, err := e.c.CreateWorker(context.Background(), WorkerSpec{Repo: "proj", Prompt: "model:gpt-5/high write hello.txt hi there", FromUser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = waitCard(t, e.c, v.ID, reviewed)
+	if v.HasTranscript || v.Model != "sonnet" || v.Effort != "" || v.Card.Brief != "" || v.Card.Need != BriefNeedInput {
+		t.Fatalf("builder started %v on %s/%s, card %+v", v.HasTranscript, v.Model, v.Effort, v.Card)
+	}
+	e.c.mu.Lock()
+	lead := e.c.threads[v.Card.Lead]
+	e.c.mu.Unlock()
+	for _, args := range []string{
+		`{"instructions":"x","model":"gpt-5"}`,
+		`{"instructions":"x","model":"fable high"}`,
+		`{"instructions":"x","model":"fable","effort":"extreme"}`,
+	} {
+		text, isErr := e.c.leadTool(lead, toolBrief, json.RawMessage(args))
+		e.c.mu.Lock()
+		queued := lead.leadAction != nil
+		e.c.mu.Unlock()
+		if !isErr || queued || !strings.Contains(text, "Nothing was queued") {
+			t.Errorf("%s: %q, queued %v", args, text, queued)
+		}
+	}
+}
+
+func TestCheckModel(t *testing.T) {
+	for _, c := range []struct{ model, effort, wantModel, wantEffort string }{
+		{"", "", "", ""},
+		{"Fable", "High", "fable", "high"},
+		{" opus ", "", "opus", ""},
+		{"sonnet[1m]", "max", "sonnet[1m]", "max"},
+		{"claude-fable-5-2", "xhigh", "claude-fable-5-2", "xhigh"},
+		{"us.anthropic.claude-opus-5-5-v1:0", "", "us.anthropic.claude-opus-5-5-v1:0", ""},
+		{"", "low", "", "low"},
+	} {
+		m, e, err := CheckModel(c.model, c.effort)
+		if err != nil || m != c.wantModel || e != c.wantEffort {
+			t.Errorf("CheckModel(%q, %q) = %q, %q, %v", c.model, c.effort, m, e, err)
+		}
+	}
+	for _, c := range [][2]string{{"gpt-5", ""}, {"claude", ""}, {"claude-", ""}, {"Claude-", ""}, {"claude-5-5", ""}, {"us.anthropic.claude", ""}, {"fable high", ""}, {"Fable High", ""}, {"", "extreme"}, {"opus", "default"}} {
+		if _, _, err := CheckModel(c[0], c[1]); err == nil {
+			t.Errorf("CheckModel(%q, %q) took it", c[0], c[1])
+		}
+	}
+}
+
+// brief_builder from a review is sending the builder back, and still puts it on the model asked for:
+// its session restarts on it, keeping its context.
+func TestCardSendBackSetsBuilderModel(t *testing.T) {
+	e := cardEnv(t)
+	e.c.UpdateSettings(func(s *Settings) { s.WorkerModel = "sonnet" })
+	v, err := e.c.CreateWorker(context.Background(), WorkerSpec{Repo: "proj", Prompt: "write hello.txt hi there", FromUser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = waitCard(t, e.c, v.ID, reviewed)
+	e.c.mu.Lock()
+	r := e.c.threads[v.Card.Reviewer]
+	e.c.mu.Unlock()
+	e.c.updateCard(v.ID, func(cs *CardState) { cs.Phase = CardReviewing })
+	if text, isErr := e.c.leadTool(r, toolBrief, json.RawMessage(`{"instructions":"write more.txt again","model":"opus","effort":"low"}`)); isErr {
+		t.Fatal(text)
+	}
+	e.c.mu.Lock()
+	action := r.leadAction
+	r.leadAction = nil
+	e.c.mu.Unlock()
+	if action == nil || action.kind != "fix" || action.model != "opus" || action.effort != "low" {
+		t.Fatalf("queued %+v", action)
+	}
+	e.c.leadDone(v.ID, *action, 0, nil) // as cardSettled does at the end of the reviewer's turn
+	v = waitCard(t, e.c, v.ID, func(v ThreadView) bool { return reviewed(v) && strings.Contains(v.Card.Review, "more.txt") })
+	if v.Card.Rounds != 1 || v.Model != "opus" || v.Effort != "low" || v.ActualModel != "opus" {
+		t.Fatalf("builder on %s/%s (session %s), rounds %d", v.Model, v.Effort, v.ActualModel, v.Card.Rounds)
+	}
+	if p := e.c.openParams(v.Thread); p.Model != "opus" || p.Effort != "low" || !p.Resume {
+		t.Fatalf("builder's session params %+v", p)
+	}
+}
+
 // Discarding a card ends its leads' sessions, and the turns they cut off move nothing.
 func TestDiscardClosesLeads(t *testing.T) {
 	e := cardEnv(t)

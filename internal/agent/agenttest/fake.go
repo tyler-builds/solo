@@ -38,7 +38,8 @@
 //	anything else              completes with result "echo: <text> resume=<bool>"
 //
 // Started for a one-shot call (claudesdk.Complete: --max-turns), it names a branch from the prompt's
-// "Task title:" line, or writes pull request text. With --version, it prints a version.
+// "Task title:" line, or writes pull request text. With --version, it prints a version. Its init
+// message names the --model it was started with, as Claude's does ("fake-model" without one).
 //
 // It does not import package agent, so agent's own tests can use it.
 package agenttest
@@ -84,6 +85,7 @@ func isClaude() bool {
 
 type fake struct {
 	cwd     string
+	model   string // --model
 	resumed bool
 	oneShot bool     // started by claudesdk.Complete
 	mcpName string   // the app's in-process MCP server
@@ -123,6 +125,8 @@ func run() {
 			f.resumed = true
 		case a == "--max-turns":
 			f.oneShot = true
+		case a == "--model" && i+1 < len(os.Args):
+			f.model = os.Args[i+1]
 		case a == "--mcp-config" && i+1 < len(os.Args):
 			var cfg struct {
 				Servers map[string]struct {
@@ -247,7 +251,11 @@ func (f *fake) control(m map[string]any) {
 	f.write(map[string]any{"type": "control_response", "response": map[string]any{
 		"subtype": "success", "request_id": m["request_id"], "response": resp}})
 	if initialized && !f.oneShot {
-		f.system("init", map[string]any{"model": "fake-model", "cwd": f.cwd, "claude_code_version": "0.0.0", "permissionMode": "fake"})
+		model := f.model
+		if model == "" {
+			model = "fake-model"
+		}
+		f.system("init", map[string]any{"model": model, "cwd": f.cwd, "claude_code_version": "0.0.0", "permissionMode": "fake"})
 	}
 }
 
@@ -544,7 +552,8 @@ func completeAnswer(prompt string) string {
 
 // leadAction is the card tool a board card's lead calls for a message from Solo, or "" for a message
 // that isn't to a lead: it briefs the builder with the user's words, answers its questions with
-// "Tabs", and reviews its work by quoting its report.
+// "Tabs", and reviews its work by quoting its report. Words that start with "model:<model>/<effort> "
+// brief the builder on that model and effort (either may be empty), with the rest as its instructions.
 func leadAction(text string) (string, map[string]any) {
 	para := func(prefix string) string {
 		rest := strings.TrimLeft(strings.TrimPrefix(text, prefix), "\n")
@@ -559,9 +568,9 @@ func leadAction(text string) (string, map[string]any) {
 		if strings.HasPrefix(ask, "unclear") {
 			return "report", map[string]any{"message": "Needs you: which page?", "need": "input"}
 		}
-		return "brief_builder", map[string]any{"instructions": ask}
+		return "brief_builder", briefArgs(ask)
 	case strings.HasPrefix(text, "The user replied:"):
-		return "brief_builder", map[string]any{"instructions": para("The user replied:")}
+		return "brief_builder", briefArgs(para("The user replied:"))
 	case strings.HasPrefix(text, "The builder asks:"):
 		return "answer_builder", map[string]any{"answer": "Tabs"}
 	}
@@ -572,6 +581,24 @@ func leadAction(text string) (string, map[string]any) {
 		}
 	}
 	return "", nil
+}
+
+// briefArgs are brief_builder's arguments for the user's words (see leadAction).
+func briefArgs(words string) map[string]any {
+	spec, rest, ok := strings.Cut(words, " ")
+	m, found := strings.CutPrefix(spec, "model:")
+	if !ok || !found {
+		return map[string]any{"instructions": words}
+	}
+	model, effort, _ := strings.Cut(m, "/")
+	args := map[string]any{"instructions": rest}
+	if model != "" {
+		args["model"] = model
+	}
+	if effort != "" {
+		args["effort"] = effort
+	}
+	return args
 }
 
 // runCommand runs a command with sh in dir, as Claude's Bash tool does, with its tool use and result,

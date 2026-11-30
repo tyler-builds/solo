@@ -6,6 +6,7 @@ package gui
 // the user wants to dig in.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -52,6 +53,50 @@ func cardPhaseLine(th core.ThreadView) string {
 		}
 	}
 	return ""
+}
+
+// builderModel names the model and effort a card's builder runs on where they aren't Settings' (the user
+// named them for the card), such as "Fable, high effort", or "".
+func builderModel(th core.ThreadView, s core.Settings) string {
+	var out []string
+	if m := cmp.Or(th.Model, s.WorkerModel); m != s.WorkerModel {
+		out = append(out, modelName(m))
+	}
+	if e := th.Effort; e != "" && e != s.WorkerEffort {
+		if len(out) == 0 {
+			e = strings.ToUpper(e[:1]) + e[1:]
+		}
+		out = append(out, e+" effort")
+	}
+	return strings.Join(out, ", ")
+}
+
+// modelName is a model as people say it: Fable for fable, Opus 5.5 for claude-opus-5-5. Other IDs
+// show as they are.
+func modelName(m string) string {
+	rest, ok := strings.CutPrefix(m, "claude-")
+	if !ok {
+		if m == "" || strings.ContainsAny(m, ".-:") {
+			return m
+		}
+		return strings.ToUpper(m[:1]) + m[1:]
+	}
+	words := strings.Split(rest, "-")
+	if words[0] == "" || strings.Trim(words[0], "abcdefghijklmnopqrstuvwxyz") != "" {
+		return m
+	}
+	var version []string
+	for _, w := range words[1:] {
+		if w == "" || len(w) > 2 || strings.Trim(w, "0123456789") != "" {
+			return m // a dated or unusual ID
+		}
+		version = append(version, w)
+	}
+	name := strings.ToUpper(words[0][:1]) + words[0][1:]
+	if len(version) > 0 {
+		name += " " + strings.Join(version, ".")
+	}
+	return name
 }
 
 // reviewLines are a card's review in a few plain lines, for the board: at most three.
@@ -103,6 +148,9 @@ func (a *App) cardOverlay(ctx *ui.Context) ui.Element {
 	ticking(ctx, th.InTurn || th.Card.CardWorking())
 
 	repos := repoLabel(th)
+	if m := builderModel(th, a.cfg.Get()); m != "" {
+		repos += " · " + m
+	}
 	head := ui.Div().Row().Align(ui.Center).Gap(space2).Shrink(0).MinWidth(ui.Px(0)).
 		Child(a.cardStatusChip(ctx, th)).
 		Child(ui.Div().Row().MinWidth(ui.Px(0)).Shrink(1).Tooltip(repos).
