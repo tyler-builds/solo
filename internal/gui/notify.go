@@ -51,6 +51,8 @@ func (a *App) notifyChange(ch core.Change) {
 		}
 	case ch.PREvent == core.PRChecksFailed && !v.Scratch: // a scratch thread isn't meant to land
 		n = &Notification{Title: fmt.Sprintf("Checks failed on “%s”.", v.Title), Body: prBody(v, ch.Repo), Thread: v.ID}
+	case ch.PREvent == core.PRConflicts && !v.Scratch:
+		n = &Notification{Title: fmt.Sprintf("“%s” has merge conflicts.", v.Title), Body: conflictsBody(v, ch.Repo), Thread: v.ID}
 	case ch.PREvent == core.PRMerged:
 		n = &Notification{Title: fmt.Sprintf("“%s” merged.", v.Title), Body: prBody(v, ch.Repo), Thread: v.ID}
 	case ch.Status == core.StatusWaiting && ch.PrevStatus != core.StatusWaiting:
@@ -117,6 +119,24 @@ func prBody(v core.ThreadView, repo string) string {
 				s += ": " + p.PR.Failed[0].Name
 			}
 			return s + "."
+		}
+	}
+	return ""
+}
+
+// conflictsBody names the pull request that conflicts and the branch it conflicts with: "PR #7
+// conflicts with main."
+func conflictsBody(v core.ThreadView, repo string) string {
+	for _, p := range v.Parts {
+		if p.Repo == repo && p.PR != nil {
+			s := fmt.Sprintf("%s #%d", p.PR.Kind.Noun(), p.PR.Number)
+			if v.MultiRepo() {
+				s += " in " + p.Name
+			}
+			if p.BaseBranch != "" && p.PR.Head != p.BaseBranch {
+				return s + " conflicts with " + p.BaseBranch + "."
+			}
+			return s + " conflicts with its base branch."
 		}
 	}
 	return ""

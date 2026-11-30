@@ -482,7 +482,7 @@ func (a *App) landingChoices(ctx *ui.Context) ui.Element {
 	method := ui.Local(ctx, "merge-method", cfg.MergeMethod)
 	auto := ui.Local(ctx, "auto-merge", cfg.AutoMerge)
 	onFail := ui.Local(ctx, "on-fail", cfg.OnChecksFail)
-	failHelp := "Solo sends the failure to the thread, which fixes it and pushes again."
+	failHelp := "Solo sends failed checks or merge conflicts to the thread, which fixes them and pushes again."
 	if onFail.Get() == core.ChecksNotify {
 		failHelp = "You hear about it, and the thread waits for you."
 	}
@@ -499,8 +499,8 @@ func (a *App) landingChoices(ctx *ui.Context) ui.Element {
 			ui.Switch("Auto-merge", auto).Key("auto-merge").
 				OnChange(func(on bool) { a.saveSettings(func(s *core.Settings) { s.AutoMerge = on }) })),
 		ui.Div().Column().Gap(space3).
-			Child(sectionLabel(ctx, "When checks fail")).
-			Child(ui.Div().Row().Child(ui.ToggleGroup(onFail, onChecksFail...).Label("When checks fail").Key("on-fail").
+			Child(sectionLabel(ctx, "When checks fail or conflict")).
+			Child(ui.Div().Row().Child(ui.ToggleGroup(onFail, onChecksFail...).Label("When checks fail or conflict").Key("on-fail").
 				OnChange(func(v string) { a.saveSettings(func(s *core.Settings) { s.OnChecksFail = v }) }))).
 			Child(bodyText(ctx, failHelp))).
 		Key("landing")

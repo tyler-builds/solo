@@ -125,7 +125,7 @@ func (a *App) chooseFolders(ctx *ui.Context, done func(paths []string)) {
 }
 
 // mergeMethods and onChecksFail are the choices for how pull requests merge and what happens when their
-// checks fail, which Settings › Pull requests and the setup both offer.
+// checks fail or they conflict with their base, which Settings › Pull requests and the setup both offer.
 var (
 	mergeMethods = []ui.Option[string]{
 		{Value: "squash", Label: "Squash"},
@@ -789,7 +789,7 @@ func (a *App) settingsDialog(ctx *ui.Context) ui.Element {
 			settingsSection(ctx, "Merging", "", nil,
 				settingRow(ctx, "Auto-merge", "Merge once required checks and reviews pass, with the forge's auto-merge.", ui.Switch("Auto-merge", autoMerge)),
 				settingRow(ctx, "Merge method", "How the branch lands on its base.", ui.Select(mergeMethod, mergeMethods...).Width(ui.Px(180)).Label("Merge method")),
-				settingRow(ctx, "When checks fail", "Solo can send the failure to the thread to fix.", ui.Select(onFail, onChecksFail...).Width(ui.Px(180)).Label("When checks fail"))))
+				settingRow(ctx, "When checks fail or conflict", "Solo can send failed checks or merge conflicts to the thread to fix.", ui.Select(onFail, onChecksFail...).Width(ui.Px(180)).Label("When checks fail or conflict"))))
 
 		var page ui.Element
 		switch tab.Get() {

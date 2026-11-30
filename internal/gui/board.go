@@ -7,10 +7,11 @@ package gui
 //   - To do: the new-task box, and threads starting (a card added here starts at once, in the folders
 //     Solo reads it to be about)
 //   - Working: a turn, or its background work, is running
-//   - Your turn: it waits on the user: a question, a need for input, a block, a failure, or finished
-//     work only the user can land (merge it here, or open a pull request)
+//   - Your turn: it waits on the user: a question, a need for input, a block, a failure, a pull
+//     request with merge conflicts, or finished work only the user can land (merge it here, or open a
+//     pull request)
 //   - Landing: a pull request is open or a merge is under way, until it merges (checks, review,
-//     auto-merge, conflicts, or waiting for whoever presses Merge)
+//     auto-merge, a local merge's conflicts being resolved, or waiting for whoever presses Merge)
 //   - Done: merged, discarded, or marked done, lately
 //
 // What a card says comes from its brief (core.Brief), which a small model writes from the thread's
@@ -80,9 +81,10 @@ func boardColumn(th core.ThreadView, busy bool) string {
 		return colWorking
 	}
 	// On its way in until it merges, whoever presses Merge; unless one of its repositories still has
-	// changes only the user can land (a card in several, with a pull request open in only some).
+	// changes only the user can land (a card in several, with a pull request open in only some), or
+	// its pull request conflicts with its base, which is the user's or their agent's to resolve.
 	if len(cardPRs(th)) > 0 && th.Status != core.StatusFailed && !checksFailing(th) && !asksForUser(th) &&
-		!th.CanOpenPR && !th.CanMergeLocal {
+		!th.CanOpenPR && !th.CanMergeLocal && !prConflicts(th) {
 		return colLanding
 	}
 	return colYou
@@ -114,6 +116,12 @@ func cardPRs(th core.ThreadView) []*forge.PR {
 // checksFailing reports whether checks failed on one of a thread's open pull requests.
 func checksFailing(th core.ThreadView) bool {
 	return slices.ContainsFunc(cardPRs(th), func(pr *forge.PR) bool { return pr.Checks == forge.ChecksFailing })
+}
+
+// prConflicts reports whether one of a thread's open pull requests conflicts with its base branch:
+// the user's, or their agent's, to resolve, not a wait on someone else.
+func prConflicts(th core.ThreadView) bool {
+	return slices.ContainsFunc(cardPRs(th), func(pr *forge.PR) bool { return pr.Conflicts })
 }
 
 // checksPending reports whether checks are still running, or waiting to start, on one of a thread's
@@ -164,6 +172,8 @@ func cardReason(ctx *ui.Context, th core.ThreadView, col string) (string, ui.Col
 			return "Needs input", t.Warning
 		case th.Card.Need == core.BriefNeedBlocked:
 			return "Blocked", t.Danger
+		case prConflicts(th):
+			return "Merge conflicts", t.Danger
 		case checksFailing(th):
 			return "Checks failed", t.Danger
 		case checksPending(th):
@@ -180,6 +190,8 @@ func cardReason(ctx *ui.Context, th core.ThreadView, col string) (string, ui.Col
 		return "Question", t.Warning
 	case th.Status == core.StatusFailed:
 		return "Failed", t.Danger
+	case prConflicts(th):
+		return "Merge conflicts", t.Danger
 	case checksFailing(th):
 		return "Checks failed", t.Danger
 	case th.Status == core.StatusInterrupted:

@@ -226,11 +226,13 @@ const (
 	statusChecksRunning = "checks-running"
 	statusInReview      = "in-review"
 	statusChecksFailed  = "checks-failed"
+	statusConflicts     = "conflicts"
 )
 
 // shownStatus is the status the UI shows for a thread: its own, or one of the UI's (no changes, a
-// pull request waiting for its checks, in review, or with failed checks). A failure in any of its
-// pull requests wins over checks still running in another.
+// pull request waiting for its checks, in review, with failed checks, or with merge conflicts). Merge
+// conflicts in any of its pull requests win over failed checks, since resolving them runs the checks
+// again, and a failure wins over checks still running in another.
 func shownStatus(v core.ThreadView) string {
 	if v.Status == core.StatusIdle && v.Card.CardWorking() {
 		return core.StatusRunning // its builder waits while a lead plans or reviews: the card is at work
@@ -242,6 +244,9 @@ func shownStatus(v core.ThreadView) string {
 		return statusFinished
 	}
 	if open := openPRs(v); len(open) > 0 && !core.Active(v.Status) && v.Status != core.StatusFailed {
+		if slices.ContainsFunc(open, func(pr *forge.PR) bool { return pr.Conflicts }) {
+			return statusConflicts
+		}
 		if slices.ContainsFunc(open, func(pr *forge.PR) bool { return pr.Checks == forge.ChecksFailing }) {
 			return statusChecksFailed
 		}
@@ -303,7 +308,7 @@ func statusColor(ctx *ui.Context, status string) ui.Color {
 		return t.Warning
 	case statusInReview:
 		return ui.Hex(pal(t).info)
-	case statusChecksFailed:
+	case statusChecksFailed, statusConflicts:
 		return t.Danger
 	case core.StatusRunning, core.StatusStarting, core.StatusBackground:
 		return workingColor(t)
@@ -342,6 +347,8 @@ func statusLabel(v core.ThreadView) string {
 			return "In review"
 		case statusChecksFailed:
 			return "Checks failed"
+		case statusConflicts:
+			return "Merge conflicts"
 		}
 		if v.Status == core.StatusInterrupted {
 			return "Stopped"
@@ -483,6 +490,8 @@ func statusMark(ctx *ui.Context, status string) *ui.DivElement {
 		return box.Child(ui.Icon(icons.GitPullRequest).Size(13).Color(c))
 	case statusChecksFailed: // one mark for every failure; the row's line says which
 		return box.Child(ui.Icon(icons.CircleAlert).Size(14).Color(c))
+	case statusConflicts:
+		return box.Child(ui.Icon(icons.GitMergeConflict).Size(13).Color(c))
 	case core.StatusArchived:
 		return box.Child(ui.Icon(icons.CircleCheck).Size(14).Color(c))
 	case core.StatusMerged:
@@ -524,6 +533,8 @@ func statusMeaning(status string) string {
 		return "In review: its pull request is open"
 	case statusChecksFailed:
 		return "Checks failed on its pull request"
+	case statusConflicts:
+		return "Merge conflicts: its pull request conflicts with its base branch and can't merge until they're resolved"
 	case core.StatusMerged:
 		return "Merged"
 	case core.StatusFailed:
@@ -551,6 +562,8 @@ func statusIcon(status string) *icons.Icon {
 		return icons.GitPullRequest
 	case statusChecksFailed:
 		return icons.CircleX
+	case statusConflicts:
+		return icons.GitMergeConflict
 	case core.StatusArchived:
 		return icons.CircleCheck
 	case core.StatusRunning, core.StatusStarting, core.StatusQueued:

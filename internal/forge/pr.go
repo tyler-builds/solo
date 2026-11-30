@@ -70,6 +70,9 @@ type PR struct {
 	// Mergeable is true when it can merge now; Blocked says why not ("waiting for review", say).
 	Mergeable bool   `json:"mergeable,omitempty"`
 	Blocked   string `json:"blocked,omitempty"`
+	// Conflicts is true when it conflicts with its base branch, so it can't merge until its branch is
+	// brought up to date and the conflicts resolved: work for the thread, not a wait on someone else.
+	Conflicts bool `json:"conflicts,omitempty"`
 	// Head is the branch it merges from, as the forge reports it ("" before Solo read it).
 	Head string `json:"head,omitempty"`
 	// ChecksSince is when its head last changed, so its checks started over: when it opened, or new
