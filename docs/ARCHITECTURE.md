@@ -492,7 +492,20 @@ Each lead ends its turn with one call to its card tools (`cardTools`, an in-proc
 ending the turn or counting as its call. A call is checked and only queued (`leadTool`: one per turn, no `send_back` past the limit, no
 `answer_builder` without a question, each refusal telling the lead what to do instead), and `cardSettled`
 acts on it when the lead's turn ends, so the builder never works while a lead still runs things in the
-same worktree. A turn that calls no tool becomes a review that needs the user, its text. The leads run
+same worktree. A turn that calls no tool becomes a review that needs the user, its text. "One per turn"
+is per turn: a call still queued when the lead's next turn starts waits as `thread.leadHeld`, and that
+turn's own call, if it makes one, replaces it.
+
+A lead's turn can end with work it started still running in the background (`StatusBackground`): a
+`wrangler login` waiting for the user to approve a code, say. A `report` it queued shows the user at
+once, since that work may be waiting on them. A `brief_builder`, `send_back` or `answer_builder` waits
+(`leadHeld`) until the work is done and the turn Claude starts to read it ends, or until it settles
+with no such turn (`bgWakeTimeout`); that turn may call a tool of its own instead, which wins. With
+nothing shown, the card says the lead is waiting on work in the background (`CardState.Waiting`, until
+its next turn starts) rather than what it was doing. Those later turns are the lead's to act on
+(`thread.leadCarry`) even once the card is in review: a new `report` replaces the review, and the user
+is told of it as of any new review. Otherwise a lead's turn while the card is in review or building
+(a restart's carrying on) moves nothing. The leads run
 on `claudesdk` in this process, as every session does. Landing, marking done or discarding a card closes
 its leads' sessions first (`closeLeads`), so no lead keeps working, and no cut-off turn starts a review,
 in a worktree about to go.

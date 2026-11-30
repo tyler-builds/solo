@@ -179,6 +179,9 @@ type CardState struct {
 	// card was busy or needed the user, so its builder is asked to resolve them at the next plain review;
 	// CardConflictsResolving while the builder's turn resolves them, so the reviewer hears why it ran.
 	Conflicts string `json:"conflicts,omitempty"`
+	// Waiting, on a builder: its lead's turn ended with work still running in the background, and the
+	// lead waits on it before the card moves on. Cleared when the lead's next turn starts.
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 // Where a card stands with its pull request's merge conflicts (CardState.Conflicts).

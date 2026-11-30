@@ -57,6 +57,9 @@ func (c *Core) onEvent(e agent.Event) {
 			t.turnStart = now()
 			t.thought = ""
 			c.briefTurnStartLocked(t)
+			if onCard && t.row.Kind == store.KindLead {
+				changes = append(changes, c.leadTurnStartLocked(t)...)
+			}
 		}
 		t.inTurn = true
 		t.retry = ""
@@ -461,8 +464,12 @@ func (c *Core) bgWakeTimeout(id string, gen int) {
 	}
 	t.bgWake = false
 	changes := c.settleLocked(t, StatusIdle, "")
+	onCard := t.row.Card != ""
 	c.mu.Unlock()
 	c.notify(changes...)
+	if onCard {
+		go c.cardSettled(id) // a lead's call that waited on the work, say
+	}
 	c.schedule()
 	go c.countChanges(id)
 }
