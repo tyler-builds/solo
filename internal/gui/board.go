@@ -7,8 +7,10 @@ package gui
 //   - To do: the new-task box, and threads starting (a card added here starts at once, in the folders
 //     Solo reads it to be about)
 //   - Working: a turn, or its background work, is running
-//   - Your turn: it waits on the user: a question, a review, a failure, or an answer to read
-//   - Landing: the user pressed Merge or Open PR, and it is on its way in (checks, auto-merge, conflicts)
+//   - Your turn: it waits on the user: a question, a need for input, a block, a failure, or finished
+//     work only the user can land (merge it here, or open a pull request)
+//   - Landing: a pull request is open or a merge is under way, until it merges (checks, review,
+//     auto-merge, conflicts, or waiting for whoever presses Merge)
 //   - Done: merged, discarded, or marked done, lately
 //
 // What a card says comes from its brief (core.Brief), which a small model writes from the thread's
@@ -77,13 +79,22 @@ func boardColumn(th core.ThreadView, busy bool) string {
 	case core.Active(th.Status):
 		return colWorking
 	}
-	if len(cardPRs(th)) > 0 && th.Status != core.StatusFailed && !checksFailing(th) {
-		if needsUser(th) {
-			return colYou // its checks passed, and it waits for the user's Merge
-		}
-		return colLanding
+	if len(cardPRs(th)) > 0 && th.Status != core.StatusFailed && !checksFailing(th) && !asksForUser(th) {
+		return colLanding // on its way in until it merges, whoever presses Merge
 	}
 	return colYou
+}
+
+// asksForUser reports whether a thread's review asks the user for input, or says it is blocked: the
+// lead's, for a card, or its brief's.
+func asksForUser(th core.ThreadView) bool {
+	need := ""
+	if isCard(th) {
+		need = th.Card.Need
+	} else if th.Brief != nil {
+		need = th.Brief.Need
+	}
+	return need == core.BriefNeedInput || need == core.BriefNeedBlocked
 }
 
 // cardPRs are a thread's open pull requests: its parts', or the one on the thread.
@@ -117,6 +128,8 @@ func cardReason(ctx *ui.Context, th core.ThreadView, col string) (string, ui.Col
 				return "Waiting for checks", t.Warning
 			case pr.AutoMerge:
 				return "Auto-merge on", info
+			case th.CanMerge:
+				return "Ready to merge", t.Success
 			}
 			return "In review", info
 		}
@@ -158,8 +171,6 @@ func cardReason(ctx *ui.Context, th core.ThreadView, col string) (string, ui.Col
 		return "Blocked", t.Danger
 	case need == core.BriefNeedInput:
 		return "Needs input", t.Warning
-	case th.PR != nil && th.PR.State == forge.StateOpen && th.CanMerge:
-		return "Ready to merge", t.Success
 	case th.CanOpenPR || th.CanMerge || th.CanMergeLocal:
 		return "Ready to merge", t.Success
 	case th.InPlace || th.Scratch:

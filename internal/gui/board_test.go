@@ -75,6 +75,16 @@ func TestBoardColumn(t *testing.T) {
 		v.Parts = []core.PartView{{Part: core.Part{PR: pr}}}
 		return v
 	}
+	needs := func(v core.ThreadView, need string) core.ThreadView {
+		v.Card = &core.CardState{Lead: "l", Phase: core.CardReview, Need: need}
+		return v
+	}
+	briefNeeds := func(v core.ThreadView, need string) core.ThreadView {
+		v.Brief = &core.Brief{Need: need}
+		return v
+	}
+	working := open(worker("o", core.StatusIdle), forge.ChecksPassing, true, false)
+	working.Card = &core.CardState{Lead: "l", Phase: core.CardBuilding}
 	done := worker("d", core.StatusIdle)
 	done.DoneAt = time.Now()
 	cases := []struct {
@@ -92,8 +102,14 @@ func TestBoardColumn(t *testing.T) {
 		{"failed", worker("f", core.StatusFailed), false, colYou},
 		{"merging", worker("m", core.StatusIdle), true, colLanding},
 		{"checks running", open(worker("c", core.StatusIdle), forge.ChecksPending, false, true), false, colLanding},
-		{"checks passed, waits for Merge", open(worker("p", core.StatusIdle), forge.ChecksPassing, true, false), false, colYou},
+		{"checks passed, waits for Merge", open(worker("p", core.StatusIdle), forge.ChecksPassing, true, false), false, colLanding},
 		{"checks failed", open(worker("x", core.StatusIdle), forge.ChecksFailing, false, false), false, colYou},
+		{"open PR, failed", open(worker("y", core.StatusFailed), forge.ChecksPassing, true, false), false, colYou},
+		{"open PR, card needs input", needs(open(worker("n", core.StatusIdle), forge.ChecksPassing, true, false), core.BriefNeedInput), false, colYou},
+		{"open PR, card blocked", needs(open(worker("k", core.StatusIdle), forge.ChecksPassing, true, false), core.BriefNeedBlocked), false, colYou},
+		{"open PR, brief needs input", briefNeeds(open(worker("e", core.StatusIdle), forge.ChecksPassing, true, false), core.BriefNeedInput), false, colYou},
+		{"open PR, running", open(worker("u", core.StatusRunning), forge.ChecksPassing, true, false), false, colWorking},
+		{"open PR, card working", working, false, colWorking},
 		{"merged", worker("g", core.StatusMerged), false, colDone},
 		{"marked done", done, false, colDone},
 	}
