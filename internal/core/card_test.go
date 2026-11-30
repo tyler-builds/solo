@@ -414,6 +414,38 @@ func TestCardReopensOnMessage(t *testing.T) {
 	}
 }
 
+// A card whose own pull request merged is reopened by a message, and stays open: Solo doesn't link the
+// merged pull request again and close the card, cutting off the lead answering the reply.
+func TestCardReopenedAfterItsPRMerged(t *testing.T) {
+	gh := fakeGHOwn(t)
+	e := cardEnv(t)
+	withOrigin(t, e)
+	ctx := context.Background()
+	v, err := e.c.CreateWorker(ctx, WorkerSpec{Repo: "proj", Title: "Hello", Prompt: "write hello.txt hi there", FromUser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitCard(t, e.c, v.ID, reviewed)
+	mergedByOwnPR(t, e, gh, v.ID, 17)
+
+	if err := e.c.Send(ctx, v.ID, "write more.txt again"); err != nil {
+		t.Fatal(err)
+	}
+	v = waitCard(t, e.c, v.ID, func(v ThreadView) bool {
+		return reviewed(v) && v.Card.Ask == "write more.txt again" && strings.Contains(v.Card.Review, "more.txt")
+	})
+	e.c.countChanges(v.ID)
+	v, _ = e.c.Thread(v.ID)
+	if Finished(v.Status) || !v.DoneAt.IsZero() || !v.HasWorktree || v.PR != nil {
+		t.Fatalf("reopened card %s, done at %v, worktree %v, PR %+v", v.Status, v.DoneAt, v.HasWorktree, v.PR)
+	}
+	for _, id := range []string{v.Card.Lead, v.Card.Reviewer} {
+		if l, _ := e.c.Thread(id); l.Status == StatusFailed {
+			t.Fatalf("lead %s failed: %s", l.Title, l.Error)
+		}
+	}
+}
+
 // A thread marked done is reopened by the user's message too.
 func TestDoneThreadReopensOnMessage(t *testing.T) {
 	e := newEnv(t)

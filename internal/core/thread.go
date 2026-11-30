@@ -1684,6 +1684,9 @@ func (c *Core) restore(ctx context.Context, threadID, notice string) error {
 			p.BaseCommit = made[i].BaseCommit
 		}
 		if p.PR != nil && p.PR.State != forge.StateOpen {
+			if !slices.Contains(p.PastPRs, p.PR.URL) {
+				p.PastPRs = append(p.PastPRs, p.PR.URL)
+			}
 			p.PR = nil // a new branch gets a new pull request
 		}
 	}

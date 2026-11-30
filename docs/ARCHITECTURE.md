@@ -236,7 +236,8 @@ folder, with a `$exit` marker when its process ends, for debugging and replay te
   (`Unlanded`) asks first, and keeps its branch with its uncommitted edits committed, so nothing is
   lost; **Discard** is what deletes work. Discarding marks it done too. **Restore** recreates the
   worktree at the same path (on the branch if it survived, else a new one from the base branch's head),
-  so the Claude session resumes. The user's message to a thread or card that is done (merged,
+  so the Claude session resumes. A merged or closed PR it lets go of is kept in the part's `PastPRs`,
+  and PR discovery never links it again, though its branch has the same name. The user's message to a thread or card that is done (merged,
   discarded or marked done) restores it the same way first (`reopenForMessage`), so its composer stays
   open, and a card then moves to the column its work puts it in.
 - **Scratch threads** (`threads.scratch`, `core.Core.SetScratch`): a thread the user started only to
