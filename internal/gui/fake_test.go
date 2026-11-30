@@ -50,6 +50,10 @@ type fakeBackend struct {
 	readied     []string          // MarkReady
 	interrupted []string          // the threads Interrupt was asked to stop, in order
 	created     []core.WorkerSpec // CreateWorker, in order
+	// createWait, when set, holds each CreateWorker until it is closed, as Solo picking a card's
+	// folders does; createErr is what it then fails with.
+	createWait  chan struct{}
+	createErr   error
 	nextID      int64
 	todos       []core.Todo
 	skills      []core.Skill   // for "/" and Settings; fakeSkills when nil
@@ -184,6 +188,9 @@ func (f *fakeBackend) UpdateTodo(id string, ch core.TodoChange) (core.Todo, erro
 	defer f.mu.Unlock()
 	for i := range f.todos {
 		if f.todos[i].ID == id {
+			if ch.Threads != nil {
+				f.todos[i].Threads = *ch.Threads
+			}
 			if ch.Done != nil {
 				f.todos[i].DoneAt = time.Time{}
 				if *ch.Done {
@@ -269,7 +276,16 @@ func (f *fakeBackend) SetThreadModel(_ context.Context, id, model, effort string
 }
 func (f *fakeBackend) CreateWorker(_ context.Context, spec core.WorkerSpec) (core.ThreadView, error) {
 	f.mu.Lock()
+	wait := f.createWait
+	f.mu.Unlock()
+	if wait != nil {
+		<-wait
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return core.ThreadView{}, f.createErr
+	}
 	f.created = append(f.created, spec)
 	f.nextID++
 	v := core.ThreadView{IsWorker: true}

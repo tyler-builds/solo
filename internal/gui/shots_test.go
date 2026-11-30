@@ -455,6 +455,14 @@ func TestShots(t *testing.T) {
 		{"phone-code", codeChat},
 		// The board: cards with briefs in every column; beside an open card; in a narrow window; on a phone.
 		{"board", boardDemo},
+		// A task being written, a task Solo is still placing, and the todos and usage at the foot of To do.
+		{"board-new-task", func(a *App, f *fakeBackend) {
+			f.rate = demoLimits()
+			a.rate.Set(f.rate)
+			boardDemo(a, f)
+			a.boardDraft.Set("The login test is flaky on CI, see the attached log @api")
+			a.adding.Set([]addingCard{{n: 1, text: "Make the settings page remember the last tab"}})
+		}},
 		{"board-thread", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openThread("a1f3c9d2-oauth", "conversation") }},
 		{"board-narrow", boardDemo},
 		{"board-card", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("c3d4e5f6-forms") }},

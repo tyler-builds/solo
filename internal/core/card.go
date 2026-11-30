@@ -31,6 +31,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -86,10 +87,10 @@ func (c *Core) newLeadThreadLocked(b *thread, role string) *thread {
 }
 
 // newLeadLocked makes the briefer of a new card whose builder is b, and links the two. Call with c.mu
-// held.
-func (c *Core) newLeadLocked(b *thread, ask string, files []string) *thread {
+// held. picked says Solo picked the card's folders from the user's words (routeCard).
+func (c *Core) newLeadLocked(b *thread, ask string, files []string, picked bool) *thread {
 	lead := c.newLeadThreadLocked(b, CardBriefer)
-	bc, _ := json.Marshal(CardState{Lead: lead.row.ID, Phase: CardPlanning, Ask: ask, AskFiles: files, AskAt: now()})
+	bc, _ := json.Marshal(CardState{Lead: lead.row.ID, Phase: CardPlanning, Ask: ask, AskFiles: files, AskAt: now(), Picked: picked})
 	b.row.Card = string(bc)
 	return lead
 }
@@ -470,9 +471,33 @@ func (c *Core) cardPlan(builderID string) {
 		return
 	}
 	ask, files := cs.Ask, cs.AskFiles
+	var where string
+	if cs.Picked {
+		where = c.pickedNote(b)
+	}
 	c.mu.Unlock()
-	c.toLead(builderID, CardPlanning, "New card from the user:\n\n"+ask+
-		"\n\nRead what you need, then call brief_builder, or report with need \"input\" to ask the user first.", files)
+	c.toLead(builderID, CardPlanning, "New card from the user:\n\n"+ask+"\n\n"+where+
+		"Read what you need, then call brief_builder, or report with need \"input\" to ask the user first.", files)
+}
+
+// pickedNote tells the briefer of a card whose folders Solo picked from the user's words (routeCard)
+// which they are, and what to do when they are wrong: the card can't move, so the user adds it again.
+// Call with c.mu held.
+func (c *Core) pickedNote(b *thread) string {
+	var mine, others []string
+	for _, p := range b.parts {
+		mine = append(mine, p.Repo)
+	}
+	for _, f := range append(slices.Clone(c.repos), c.plain...) {
+		if !slices.Contains(mine, f) {
+			others = append(others, f)
+		}
+	}
+	note := fmt.Sprintf("The user didn't say where; Solo picked %s from their words.", strings.Join(mine, " and "))
+	if len(others) > 0 {
+		note += fmt.Sprintf(" The other folders Solo knows: %s. If the task is plainly about one of those instead, don't brief the builder: call report with need \"input\", saying which folder the user seems to mean, so they can add the card again with @<folder> in it.", strings.Join(others, ", "))
+	}
+	return note + "\n\n"
 }
 
 // cardReply takes the user's reply on a card to its lead.

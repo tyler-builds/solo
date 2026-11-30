@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -136,7 +137,15 @@ func TestBoardShowsCardsAndAddsTasks(t *testing.T) {
 		t.Error("the rail shows beside the board")
 	}
 
+	// The new-task box is a quiet line until the user writes in it; no folder to pick.
+	if u.Has("board-add") || u.Has("board-repo") {
+		t.Error("the new-task box is open before it is used")
+	}
 	u.Get("board-draft-area").Focus()
+	u.Settle()
+	if !u.Has("board-add") || !u.Has("board-attach") || !u.Has("board-mention") {
+		t.Error("the focused new-task box has no buttons")
+	}
 	u.Type("Add a dark mode toggle to Settings")
 	u.Press("Enter")
 	// The task is added off the UI thread (App.run).
@@ -149,7 +158,31 @@ func TestBoardShowsCardsAndAddsTasks(t *testing.T) {
 		f.mu.Unlock()
 	}
 	u.Settle()
-	if len(created) != 1 || created[0].Prompt != "Add a dark mode toggle to Settings" || !created[0].FromUser || created[0].Repo != "/home/dev/code/web" {
+	if u.Has("board-add") {
+		t.Error("the new-task box stays open after adding the task")
+	}
+	// Clicked again it opens, and the Add button closes it too.
+	u.Click("board-new-task")
+	u.Settle()
+	if !u.Has("board-add") {
+		t.Fatal("the new-task box doesn't open when clicked")
+	}
+	u.Type("Second task")
+	u.Settle()
+	u.Click("board-add")
+	u.Settle()
+	if u.Has("board-add") {
+		t.Error("the new-task box stays open after Add")
+	}
+	for i := 0; i < 100 && len(created) < 2; i++ {
+		u.Advance(20 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
+		f.mu.Lock()
+		created = f.created
+		f.mu.Unlock()
+	}
+	created = created[:1]
+	if len(created) != 1 || created[0].Prompt != "Add a dark mode toggle to Settings" || !created[0].FromUser || created[0].Repo != "" || len(created[0].Repos) != 0 {
 		t.Fatalf("created %+v", created)
 	}
 
@@ -283,5 +316,103 @@ func TestClearedFromBoard(t *testing.T) {
 	}
 	if s.BoardClearedAt = th.DoneAt; !clearedFromBoard(s, th) {
 		t.Fatal("clearing the column leaves it")
+	}
+}
+
+// While Solo picks a new task's folders, the task shows in To do; if it can't be added, its words go
+// back in the box.
+func TestBoardAddingCard(t *testing.T) {
+	f := demoBackend()
+	a := New(f)
+	boardDemo(a, f)
+	wait := make(chan struct{})
+	f.createWait = wait
+	u := uitest.New(t, a.Root, uitest.Size(1440, 900))
+	defer u.Close()
+	u.Settle()
+
+	u.Get("board-draft-area").Focus()
+	u.Type("Fix the flaky login test @api")
+	u.Settle()
+	if !strings.Contains(u.Get("board-new-task").Text(), "api") {
+		t.Errorf("the box doesn't say where the task goes: %q", u.Get("board-new-task").Text())
+	}
+	u.Press("Enter")
+	u.Settle()
+	if !u.Has("card-adding-1") || a.boardDraft.Peek() != "" {
+		t.Fatalf("adding card %v, draft %q", u.Has("card-adding-1"), a.boardDraft.Peek())
+	}
+	f.mu.Lock()
+	f.createErr = errors.New("no folders")
+	f.mu.Unlock()
+	close(wait)
+	for i := 0; i < 100 && u.Has("card-adding-1"); i++ {
+		u.Advance(20 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
+		u.Settle()
+	}
+	if u.Has("card-adding-1") || a.boardDraft.Peek() != "Fix the flaky login test @api" {
+		t.Fatalf("adding card %v, draft %q", u.Has("card-adding-1"), a.boardDraft.Peek())
+	}
+}
+
+// At the foot of To do are the todos, which start as cards, and the usage limits.
+func TestBoardTodosAndUsage(t *testing.T) {
+	f := demoBackend()
+	f.rate = demoLimits()
+	a := New(f)
+	boardDemo(a, f)
+	u := uitest.New(t, a.Root, uitest.Size(1440, 900))
+	defer u.Close()
+	u.Settle()
+	if !u.Has("board-todos") || !u.Has("todo-t4") || !u.Has("board-usage") || !u.Has("usage-five_hour") {
+		t.Fatal("no todos or usage in To do")
+	}
+	if u.Has("todo-start-t4") {
+		t.Error("Start shows without the pointer on the todo")
+	}
+	u.Get("todo-t4").Hover()
+	u.Settle()
+	u.Click("todo-start-t4")
+	var created []core.WorkerSpec
+	var threads []string
+	for i := 0; i < 100 && len(threads) == 0; i++ {
+		u.Advance(20 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
+		f.mu.Lock()
+		created = f.created
+		for _, td := range f.todos {
+			if td.ID == "t4" {
+				threads = td.Threads
+			}
+		}
+		f.mu.Unlock()
+	}
+	if len(created) != 1 || created[0].Prompt != "Look into the slow dashboard query" || created[0].Repo != "" || len(threads) != 1 {
+		t.Fatalf("created %+v, todo threads %v", created, threads)
+	}
+	u.Click("board-usage")
+	u.Settle()
+	if !a.usageOpen.Peek() {
+		t.Error("the usage doesn't open the Usage page")
+	}
+}
+
+// A card's builder waits while its lead plans or reviews; the card shows as at work, not finished.
+func TestCardAtWorkShowsWorking(t *testing.T) {
+	for _, inPlace := range []bool{false, true} {
+		v := worker("a", core.StatusIdle)
+		v.InPlace, v.CanMerge = inPlace, true
+		v.Card = &core.CardState{Lead: "l", Phase: core.CardPlanning}
+		if got := shownStatus(v); got != core.StatusRunning {
+			t.Errorf("in place %v: shown %q", inPlace, got)
+		}
+		if got := statusLabel(v); got != "Working" {
+			t.Errorf("in place %v: label %q", inPlace, got)
+		}
+		v.Card.Phase = core.CardReview
+		if got := shownStatus(v); got == core.StatusRunning {
+			t.Errorf("in place %v: a reviewed card shows as working", inPlace)
+		}
 	}
 }

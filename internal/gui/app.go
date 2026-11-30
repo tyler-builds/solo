@@ -91,6 +91,10 @@ type App struct {
 	lightbox        *ui.Signal[viewer]          // the image shown full size, if any (lightbox.go)
 	settingsTab     string                      // the tab Settings opens on
 	orchAttachments *ui.Signal[[]attachment]    // files attached to the message being written to Solo
+	boardDraft      *ui.Signal[string]          // the board's new task, being written (board.go)
+	boardAtts       *ui.Signal[[]attachment]    // the files attached to it
+	adding          *ui.Signal[[]addingCard]    // tasks added to the board that Solo is still placing
+	addingSeq       int                         // numbers the adding cards (UI thread only)
 	busy            *ui.Signal[map[string]bool] // threads with a landing action under way (merge, open PR)
 	railQuery       *ui.Signal[string]          // the rail's filter
 	imgs            map[string]*ui.ImageSource  // decoded attachments, by path (UI thread only)
@@ -233,6 +237,9 @@ func New(b Backend) *App {
 		pillFocus:       ui.NewFocusHandle(),
 		lightbox:        ui.NewSignal(viewer{}),
 		orchAttachments: ui.NewSignal([]attachment(nil)),
+		boardDraft:      ui.NewSignal(""),
+		boardAtts:       ui.NewSignal([]attachment(nil)),
+		adding:          ui.NewSignal([]addingCard(nil)),
 		busy:            ui.NewSignal(map[string]bool{}),
 		railQuery:       ui.NewSignal(""),
 		imgs:            map[string]*ui.ImageSource{},
@@ -966,7 +973,7 @@ func (a *App) center(ctx *ui.Context) ui.Element {
 		main = ui.Div().Column().Size(ui.Full, ui.Full).PaddingRight(space2).Child(orch)
 	}
 	if onBoard {
-		// The cards are the threads: no rail beside them.
+		// The cards are the threads: no rail beside them. The todos and usage are in To do.
 		return ui.Div().Row().Size(ui.Full, ui.Full).PaddingLeft(space2).
 			Child(ui.Div().Column().Grow(1).Basis(ui.Px(0)).MinWidth(ui.Px(0)).Height(ui.Full).Child(main))
 	}

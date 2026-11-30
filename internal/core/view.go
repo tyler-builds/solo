@@ -151,6 +151,8 @@ type CardState struct {
 	Ask      string    `json:"ask,omitempty"`
 	AskFiles []string  `json:"askFiles,omitempty"`
 	AskAt    time.Time `json:"askAt"`
+	// Picked: Solo picked the card's folders from the user's words (the board's box names none).
+	Picked   bool      `json:"picked,omitempty"`
 	Review   string    `json:"review,omitempty"` // the lead's latest review, for the user
 	Need     string    `json:"need,omitempty"`   // what the review needs from the user: BriefNeedReview, …
 	ReviewAt time.Time `json:"reviewAt"`
@@ -200,7 +202,9 @@ const (
 
 // WorkerSpec describes a new worker thread.
 type WorkerSpec struct {
-	Repo   string   // path or name of a known repository
+	// Repo is the path or name of a known repository. A card (FromUser) without Repo or Repos goes where
+	// Solo reads its prompt to be about, in one repository or several.
+	Repo   string
 	Repos  []string // more repositories, for a task that spans them (Repo, if set, comes first)
 	Title  string
 	Prompt string

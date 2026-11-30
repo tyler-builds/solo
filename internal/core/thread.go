@@ -259,7 +259,16 @@ func (c *Core) CreateWorker(ctx context.Context, spec WorkerSpec) (ThreadView, e
 	// inPlace is a folder the thread works in directly: one outside git, or a repository with no
 	// commits yet, which has nothing to start a worktree from.
 	inPlace := ""
-	for _, name := range append([]string{spec.Repo}, spec.Repos...) {
+	names := append([]string{spec.Repo}, spec.Repos...)
+	picked := false // Solo picked the card's folders (routeCard), not the user
+	if spec.FromUser && strings.TrimSpace(strings.Join(names, "")) == "" {
+		var err error
+		if names, err = c.routeCard(ctx, spec.Prompt, append(slices.Clone(spec.Images), spec.Files...)); err != nil {
+			return ThreadView{}, err
+		}
+		picked = true
+	}
+	for _, name := range names {
 		if strings.TrimSpace(name) == "" {
 			continue
 		}
@@ -347,7 +356,7 @@ func (c *Core) CreateWorker(ctx context.Context, spec WorkerSpec) (ThreadView, e
 	if spec.FromUser {
 		// A card on the board: a lead briefs this worker and reviews its work (card.go). In place, its
 		// review is of the changes since a snapshot of the folder (cardSnapshot).
-		lead = c.newLeadLocked(t, spec.Prompt, images)
+		lead = c.newLeadLocked(t, spec.Prompt, images, picked)
 		if err := c.saveLocked(lead); err != nil {
 			c.mu.Unlock()
 			return ThreadView{}, err

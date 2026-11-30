@@ -1003,8 +1003,8 @@ func (c *Client) SetThreadModel(ctx context.Context, threadID, model, effort str
 	return c.do(ctx, "setModel", modelParams{Thread: threadID, Model: model, Effort: effort}, nil)
 }
 
-// CreateWorker starts a thread from a card the user wrote (spec.FromUser): only its repository, prompt,
-// attachments and scratch mode go to the machine.
+// CreateWorker starts a thread from a card the user wrote (spec.FromUser): only its repository (if any;
+// without one the machine picks the folders), prompt, attachments and scratch mode go to the machine.
 func (c *Client) CreateWorker(ctx context.Context, spec core.WorkerSpec) (core.ThreadView, error) {
 	var out core.ThreadView
 	err := c.do(ctx, "createWorker", createParams{Repo: spec.Repo, Prompt: spec.Prompt,

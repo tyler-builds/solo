@@ -232,6 +232,9 @@ const (
 // pull request waiting for its checks, in review, or with failed checks). A failure in any of its
 // pull requests wins over checks still running in another.
 func shownStatus(v core.ThreadView) string {
+	if v.Status == core.StatusIdle && v.Card.CardWorking() {
+		return core.StatusRunning // its builder waits while a lead plans or reviews: the card is at work
+	}
 	if v.NoChanges {
 		return statusNoChanges
 	}
@@ -331,6 +334,8 @@ func statusLabel(v core.ThreadView) string {
 		return "Needs answer"
 	case core.StatusIdle, core.StatusInterrupted:
 		switch shownStatus(v) {
+		case core.StatusRunning:
+			return "Working" // a card whose lead is at work
 		case statusChecksRunning:
 			return "Waiting for checks"
 		case statusInReview:
