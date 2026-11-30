@@ -232,7 +232,8 @@ const (
 // shownStatus is the status the UI shows for a thread: its own, or one of the UI's (no changes, a
 // pull request waiting for its checks, in review, with failed checks, or with merge conflicts). Merge
 // conflicts in any of its pull requests win over failed checks, since resolving them runs the checks
-// again, and a failure wins over checks still running in another.
+// again, and a failure wins over checks still running in another. Changes in one repository with no
+// pull request yet, while another's is open, show as ready, not in review: the user's to land.
 func shownStatus(v core.ThreadView) string {
 	if v.Status == core.StatusIdle && v.Card.CardWorking() {
 		return core.StatusRunning // its builder waits while a lead plans or reviews: the card is at work
@@ -249,6 +250,9 @@ func shownStatus(v core.ThreadView) string {
 		}
 		if slices.ContainsFunc(open, func(pr *forge.PR) bool { return pr.Checks == forge.ChecksFailing }) {
 			return statusChecksFailed
+		}
+		if v.CanMergeLocal {
+			return v.Status // another repository's changes have no pull request yet: ready for one
 		}
 		if slices.ContainsFunc(open, func(pr *forge.PR) bool {
 			return pr.Checks == forge.ChecksPending || pr.Checks == forge.ChecksWaiting

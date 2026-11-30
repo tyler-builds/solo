@@ -205,11 +205,22 @@ func needsUser(th core.ThreadView) bool {
 	if shownStatus(th) == statusConflicts {
 		return true // its pull request can't merge until the conflicts are resolved
 	}
-	if th.PR != nil && th.PR.State == forge.StateOpen {
-		return th.CanMerge && !th.PR.AutoMerge // checks passed and it waits for the user's Merge
+	if len(cardPRs(th)) > 0 && !th.CanMergeLocal { // every repository's changes are in an open pull request
+		return mergeWaits(th)
 	}
 	return th.Status == core.StatusWaiting || th.Status == core.StatusFailed ||
 		(th.Status == core.StatusIdle && (th.CanMerge || th.CanOpenPR))
+}
+
+// mergeWaits reports whether one of a thread's open pull requests waits for the user's Merge: its
+// checks passed, and auto-merge is off.
+func mergeWaits(th core.ThreadView) bool {
+	if len(th.Parts) > 1 {
+		return slices.ContainsFunc(th.Parts, func(p core.PartView) bool {
+			return p.CanMerge && p.PR != nil && p.PR.State == forge.StateOpen && !p.PR.AutoMerge
+		})
+	}
+	return th.CanMerge && th.PR != nil && th.PR.State == forge.StateOpen && !th.PR.AutoMerge
 }
 
 // asksToLand reports whether marking a thread done asks first because its changes haven't landed:

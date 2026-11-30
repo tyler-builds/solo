@@ -517,6 +517,10 @@ func TestShots(t *testing.T) {
 			a.openThread(conflictsID, "conversation")
 		}},
 		{"board-conflicts-open", func(a *App, f *fakeBackend) { conflictsDemo(a, f); a.openThread(conflictsID, "conversation") }},
+		// A card in three repositories: one MR merged and two in review (Landing), and two in review with
+		// the third repository's still to open (Your turn).
+		{"board-multi-merged", func(a *App, f *fakeBackend) { multiRepoCard(a, f, "merged") }},
+		{"board-multi-to-open", func(a *App, f *fakeBackend) { multiRepoCard(a, f, "mixed") }},
 		{"busy-board", boardDemo},
 		{"phone-board", boardDemo},
 		{"phone-board-solo", func(a *App, f *fakeBackend) { boardDemo(a, f); a.setBoardSolo(true) }},

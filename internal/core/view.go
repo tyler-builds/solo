@@ -283,6 +283,9 @@ type Part struct {
 	// it recreates has the same name, so without them Solo would find the old pull request again and
 	// close the thread it just reopened.
 	PastPRs []string `json:"pastPRs,omitempty"`
+	// Landed is the branch's commit when its pull request merged: what the forge merged. Changes since
+	// are new work, still to land; "" until Solo saw it merge.
+	Landed string `json:"landed,omitempty"`
 	// InPlace: Repo isn't in git (or has no commits), so the worker works directly in it, as t3code
 	// does: no worktree, branch or merge, and nothing of it is ever removed.
 	InPlace bool `json:"inPlace,omitempty"`

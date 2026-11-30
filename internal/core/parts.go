@@ -21,9 +21,16 @@ type part struct {
 	Part
 	changed int        // files its branch changes from where it started; -1 until counted
 	forge   forge.Kind // where its pull requests go; found with the change count
+	// fresh: its branch has changes since its pull request merged (Part.Landed), found with the change
+	// count: new work, still to land.
+	fresh bool
 }
 
 func (p *part) prOpen() bool { return p.PR != nil && p.PR.State == forge.StateOpen }
+
+// landed reports whether a part's work is all in its merged pull request: changed still counts it
+// against where the branch started, but none of it is left to land, unless it changed since (fresh).
+func (p *part) landed() bool { return p.PR != nil && p.PR.State == forge.StateMerged && !p.fresh }
 
 // loadParts reads a thread's parts from its row: the parts column, or, for rows written before
 // threads could span repositories, its single repository's columns.
