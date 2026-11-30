@@ -147,7 +147,7 @@ func TestCardWithoutAFolder(t *testing.T) {
 			break
 		}
 	}
-	for _, want := range []string{"Solo picked " + e.dir("web"), e.dir("api"), "@<folder>"} {
+	for _, want := range []string{"Solo picked " + e.dir("web"), e.dir("api"), "add_repo", "remove_repo", "@<folder>"} {
 		if !strings.Contains(told.Text, want) {
 			t.Errorf("the briefer wasn't told %q:\n%s", want, told.Text)
 		}

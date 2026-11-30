@@ -159,6 +159,17 @@ type CardState struct {
 	Shots    []CardShot `json:"shots,omitempty"`
 	Need     string     `json:"need,omitempty"` // what the review needs from the user: BriefNeedReview, …
 	ReviewAt time.Time  `json:"reviewAt"`
+	// Dir, on a builder: the folder its session and its leads' run in, fixed when its worktrees are
+	// first made (pinLayoutLocked). Claude keys a session by its folder, so it never moves, though
+	// add_repo and remove_repo change the card's folders. "" on a card made before it was kept, and on
+	// one in place.
+	Dir string `json:"dir,omitempty"`
+	// Folders, on a builder: what add_repo and remove_repo changed since the builder was last briefed,
+	// for its next brief or fix (toBuilder).
+	Folders string `json:"folders,omitempty"`
+	// Kept, on a builder: the repositories remove_repo took off the card whose branch it kept, as it
+	// had commits; add_repo puts such a one back on that branch.
+	Kept []string `json:"kept,omitempty"`
 }
 
 // CardShot is a screenshot a card's builder reported: the attachment and its caption.
@@ -260,6 +271,10 @@ type Part struct {
 	// Snapshot, of a part in place: the snapshot of the folder (git.Snapshots) taken before a card's
 	// builder started, which its diff is against. "" when there is none.
 	Snapshot string `json:"snapshot,omitempty"`
+	// Home is where its worktree is made, kept when Done removes the worktree (Worktree is then ""),
+	// so Restore makes it again at the same path. Set on a card's parts (pinLayoutLocked), whose
+	// count can change; "" elsewhere, where partWorktreePath finds it.
+	Home string `json:"home,omitempty"`
 }
 
 // PartView is a snapshot of a Part, with what can be done with it.

@@ -420,8 +420,25 @@ task and its attachments' names against each folder's name, path, README's first
 cards; else (no model, or no answer) the folders whose names the task says, or the folder of the latest
 work. A folder outside git, or without commits, works alone, so it is left out of several. Meanwhile the
 box's task shows in To do as an adding card. The briefer is told the folders were picked
-(`CardState.Picked`) and the others Solo knows, and asks the user (`report` with need `input`) when
-the task is plainly about another, since a card can't move.
+(`CardState.Picked`) and the others Solo knows, and fixes them itself with `add_repo` and `remove_repo`
+when the task is plainly about another repository; only for a folder outside git, which can't join
+others, does it ask the user (`report` with need `input`) to add the card again.
+
+A card's repositories can change after it starts: its leads add one the task turns out to need
+(`add_repo`) or take off one it doesn't (`remove_repo`; `cardfolders.go`). An added repository gets a
+worktree on the card's branch, from the latest commit of its default branch, in the card's
+`threadDir`. A removed one loses its worktree, its uncommitted edits committed first, and its branch
+unless that has commits (`CardState.Kept`, so adding it back picks the branch up again). Neither
+touches the folder the card's sessions run in, a repository with an open pull request or the card's
+only one, and remove waits while the builder works. Claude keys a session by its folder, so a card's
+layout is fixed when its worktrees are first made (`pinLayoutLocked`): `CardState.Dir` is where its
+builder and leads run, and `Part.Home` where each worktree lives, which `sessionDir` and
+`partWorktreePath` follow, and Restore remakes them at. A card that started with one repository keeps
+running in that worktree; the ones added to it are outside it, given to its sessions as additional
+directories (`outsideDirs`). Threads that aren't cards, and cards made before these were kept, keep
+the layout counted from their repositories. The builder hears what changed with its next brief or fix
+(`CardState.Folders`, `toBuilder`); its instructions list every worktree's path, and the reviewer gets
+the git commands for each.
 
 A card the user adds (`api.Backend.CreateWorker` with `FromUser`, over remote access too; its
 attachments must be ones already saved) is a builder, a worker on the threads' model, and two leads
@@ -438,7 +455,8 @@ attachments must be ones already saved) is a builder, a worker on the threads' m
   builder's questions (`answer_builder`).
 
 Each lead ends its turn with one call to its card tools (`cardTools`, an in-process MCP server named
-`card`). A call is checked and only queued (`leadTool`: one per turn, no `send_back` past the limit, no
+`card`); `add_repo` and `remove_repo` are the exception, acting at once (outside `Core.mu`) without
+ending the turn or counting as its call. A call is checked and only queued (`leadTool`: one per turn, no `send_back` past the limit, no
 `answer_builder` without a question, each refusal telling the lead what to do instead), and `cardSettled`
 acts on it when the lead's turn ends, so the builder never works while a lead still runs things in the
 same worktree. A turn that calls no tool becomes a review that needs the user, its text. The leads run

@@ -3,10 +3,12 @@
 package core
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 
 	"github.com/tyler-builds/solo/internal/forge"
 	"github.com/tyler-builds/solo/internal/git"
@@ -116,8 +118,12 @@ func partDirs(repos []string) []string {
 
 // partWorktreePath is where part i of a thread lives. A single-repository thread keeps the layout it
 // always had; it depends only on the thread, so Restore finds the same path (and with it the Claude
-// session, which is keyed by directory).
+// session, which is keyed by directory). A card's parts keep the path they were made at (Part.Home),
+// since its folders can change (add_repo).
 func (c *Core) partWorktreePath(row store.Thread, repos []string, i int) string {
+	if ps := loadParts(row); i < len(ps) && ps[i].Repo == repos[i] && ps[i].Home != "" {
+		return ps[i].Home
+	}
 	if len(repos) == 1 {
 		return c.worktreePath(repos[0], git.Slug(row.Title)+"-"+row.ID[:6])
 	}
@@ -132,9 +138,72 @@ func (t *thread) repos() []string {
 	return out
 }
 
+// addedPartPath is where a repository added to a card (addCardPart) gets its worktree: in the card's
+// threadDir, under its folder name, made unique as partDirs does. The card's other worktrees stay
+// where they are.
+func (c *Core) addedPartPath(row store.Thread, repos []string, repo string) string {
+	all := append(slices.Clone(repos), repo)
+	return filepath.Join(c.threadDir(row), partDirs(all)[len(all)-1])
+}
+
+// cardDir is the folder a card's builder and leads run their sessions in (CardState.Dir), or "" when
+// the row isn't a card's builder, or its card hasn't fixed one.
+func cardDir(row store.Thread) string {
+	if row.Card == "" || row.Kind == store.KindLead {
+		return ""
+	}
+	var cs CardState
+	if json.Unmarshal([]byte(row.Card), &cs) != nil {
+		return ""
+	}
+	return cs.Dir
+}
+
+// pinLayoutLocked fixes where a card's folders are before they can change: the folder its sessions
+// run in (CardState.Dir) and where each part's worktree is (Part.Home). A card made before these were
+// kept gets them from its layout now, the first time its folders change. Call with c.mu held; save
+// after.
+func (c *Core) pinLayoutLocked(t *thread) {
+	cs := t.card()
+	if cs == nil || cs.Lead == "" || t.inPlace() {
+		return // not a card's builder, or one that works in the folder itself
+	}
+	t.syncRow()
+	repos := t.repos()
+	for i, p := range t.parts {
+		if p.Home == "" && !p.InPlace {
+			p.Home = cmp.Or(p.Worktree, c.partWorktreePath(t.row, repos, i))
+		}
+	}
+	if cs.Dir == "" {
+		cs.Dir = c.sessionDir(t.row)
+		raw, _ := json.Marshal(cs)
+		t.row.Card = string(raw)
+	}
+	t.syncRow()
+}
+
+// outsideDirs are a thread's worktrees outside the folder its session runs in: those of repositories
+// added to a card that started with one (add_repo). Its sessions are given them as additional
+// directories.
+func (c *Core) outsideDirs(row store.Thread) []string {
+	dir := c.sessionDir(row)
+	var out []string
+	for _, p := range loadParts(row) {
+		if p.Worktree != "" && (dir == "" || !within(p.Worktree, dir)) {
+			out = append(out, p.Worktree)
+		}
+	}
+	return out
+}
+
 // sessionDir is where a worker's session runs: its worktree, or for several repositories the folder
-// that holds their worktrees.
+// that holds their worktrees. A card's stays where it first ran (CardState.Dir), whatever folders it
+// gains or loses.
 func (c *Core) sessionDir(row store.Thread) string {
+	if d := cardDir(row); d != "" {
+		return d
+	}
 	ps := loadParts(row)
 	if len(ps) > 1 {
 		return c.threadDir(row)

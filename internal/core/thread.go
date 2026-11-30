@@ -236,6 +236,9 @@ func (c *Core) viewLocked(t *thread) ThreadView {
 		if len(t.parts) > 1 {
 			v.Dir = c.threadDir(t.row)
 		}
+		if d := cardDir(t.row); d != "" {
+			v.Dir = d // a card's folder stays where its sessions run, however many it has
+		}
 	}
 	return v
 }
@@ -290,10 +293,7 @@ func (c *Core) CreateWorker(ctx context.Context, spec WorkerSpec) (ThreadView, e
 		return ThreadView{}, errors.New("a worker needs a repository")
 	}
 	if inPlace != "" && len(repos) > 1 {
-		if git.IsRepo(inPlace) {
-			return ThreadView{}, fmt.Errorf("%s has no commits yet, so a thread can only work in it alone; commit to it to include it with other repositories", filepath.Base(inPlace))
-		}
-		return ThreadView{}, fmt.Errorf("%s isn't in git, so a thread can only work in it alone; put it in git (init_repo) to include it with other repositories", filepath.Base(inPlace))
+		return ThreadView{}, aloneErr(inPlace)
 	}
 	if strings.TrimSpace(spec.Prompt) == "" {
 		return ThreadView{}, errors.New("a worker needs a prompt")
@@ -381,6 +381,15 @@ func (c *Core) CreateWorker(ctx context.Context, spec WorkerSpec) (ThreadView, e
 		v = v2
 	}
 	return v, nil
+}
+
+// aloneErr says why a folder a thread works in directly (outside git, or without commits) can't be one
+// of several.
+func aloneErr(folder string) error {
+	if git.IsRepo(folder) {
+		return fmt.Errorf("%s has no commits yet, so a thread can only work in it alone; commit to it to include it with other repositories", filepath.Base(folder))
+	}
+	return fmt.Errorf("%s isn't in git, so a thread can only work in it alone; put it in git (init_repo) to include it with other repositories", filepath.Base(folder))
 }
 
 // schedule starts every queued worker. There is no cap on how many run at once.
@@ -498,9 +507,12 @@ func (c *Core) startWorker(id string) {
 			c.addNotice(id, "info", fmt.Sprintf("Working on branch %s from %s.", wt.Branch, where))
 		}
 		c.mu.Lock()
-		for i, p := range t.parts {
+		for i, p := range t.parts[:min(len(parts), len(t.parts))] {
 			p.Part = parts[i]
 		}
+		// A card's folders can change from now on (add_repo, remove_repo): fix where its sessions
+		// run and its worktrees are.
+		c.pinLayoutLocked(t)
 		t.row.UpdatedAt = now()
 		err := c.saveLocked(t)
 		row = t.row
@@ -557,6 +569,8 @@ func (c *Core) openParams(row store.Thread) agent.OpenParams {
 		// A thread's only app tools are the secret ones (secrets.go), as mcp__solo__<name>.
 		MCPServerName: "solo",
 		MCPTools:      SecretToolSpecs,
+		// Repositories added to a card that started with one have their worktrees elsewhere.
+		AdditionalDirectories: c.outsideDirs(row),
 	}
 }
 
@@ -587,13 +601,9 @@ folder.
 	}
 	if len(ps) > 1 {
 		var b strings.Builder
-		b.WriteString("This task spans several repositories. Your working directory holds a git worktree of each, all on\nbranch " + r.Branch + ":\n")
-		repos := make([]string, len(ps))
-		for i, p := range ps {
-			repos[i] = p.Repo
-		}
-		for i, dir := range partDirs(repos) {
-			fmt.Fprintf(&b, "- %s/: %s, created from %s\n", dir, ps[i].Repo, ps[i].BaseBranch)
+		b.WriteString("This task spans several repositories, with a git worktree of each, all on branch " + r.Branch + ":\n")
+		for _, p := range ps {
+			fmt.Fprintf(&b, "- %s: a worktree of %s, created from %s\n", cmp.Or(p.Worktree, p.Home), p.Repo, p.BaseBranch)
 		}
 		b.WriteString(`Other workers may be changing other branches of these repositories at the same time; stay on your
 branch and in these worktrees. Change only the repositories the task needs; commit in each one you change.`)
@@ -1465,7 +1475,6 @@ func (c *Core) removeWorktrees(ctx context.Context, id string, keepBranches bool
 	for _, p := range t.parts {
 		ps = append(ps, p.Part)
 	}
-	multi := len(t.parts) > 1
 	dir := c.threadDir(t.row)
 	c.mu.Unlock()
 	for _, p := range ps {
@@ -1481,9 +1490,8 @@ func (c *Core) removeWorktrees(ctx context.Context, id string, keepBranches bool
 			c.log.Warn("core: removing a worktree", "repo", p.Repo, "err", err)
 		}
 	}
-	if multi {
-		_ = os.Remove(dir) // empty now
-	}
+	// Empty now. A card that started with one repository has it too once it gained another (add_repo).
+	_ = os.Remove(dir)
 	c.mu.Lock()
 	if t := c.threads[id]; t != nil {
 		for _, p := range t.parts {
