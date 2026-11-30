@@ -402,7 +402,7 @@ at the turn's end; two run at once at most, the rest waiting their turn, and a f
 two minutes. A card's builder gets no turn-end brief: its card shows the lead's review instead. It is saved with the thread (`threads.brief`). A card added without a title
 is named by the same model.
 
-## Board (`gui/board.go`, `gui/cardview.go`, `core/card.go`, `core/route.go`)
+## Board (`gui/board.go`, `gui/boardsolo.go`, `gui/cardview.go`, `core/card.go`, `core/route.go`)
 
 Settings › `board` (the title bar's switch) shows the workers as cards in place of the rail and Solo's
 chat: To do (the new-task box, a quiet line until it is used, which takes the task as the user would
@@ -413,6 +413,14 @@ Landing (merging, resolving conflicts, a pull request waiting on checks or auto-
 (finished in the last three days, less what the user cleared: the whole column, `Settings.BoardClearedAt`,
 or a card at a time, `BoardClearedCards`; History keeps them all). The column comes from the thread's state, so the agents move the
 cards.
+
+Solo's chat is still a click away on the board (`gui/boardsolo.go`): the title bar's chat button opens
+it in the thread panel's place, at the same size, with the board still in view and usable beside it.
+The panel holds one or the other: opening a thread replaces the chat, and opening the chat closes the
+thread. The button slides it back, and so does Escape while the focus is in the panel but not in a text
+field (in the composer, Escape only lets go of the keyboard). A compact window opens it in a drawer from
+the right instead. It is open for the session only, and closes when the board is switched off. The
+chat has no merge pill on the board, whose Landing and Your turn columns show those cards already.
 
 The user doesn't pick a card's folders: `CreateWorker` with `FromUser` and no repository has Solo
 pick them (`routeCard`), one or several, as Solo would for a thread. The folders the task @-mentions

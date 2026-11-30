@@ -465,6 +465,9 @@ func TestShots(t *testing.T) {
 		}},
 		{"board-thread", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openThread("a1f3c9d2-oauth", "conversation") }},
 		{"board-narrow", boardDemo},
+		// Solo's chat in the thread panel's place beside the board.
+		{"board-solo", func(a *App, f *fakeBackend) { boardDemo(a, f); a.setBoardSolo(true) }},
+		{"board-solo-narrow", func(a *App, f *fakeBackend) { boardDemo(a, f); a.setBoardSolo(true) }},
 		{"board-card", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("c3d4e5f6-forms") }},
 		{"board-card-input", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("d9a8b7c6-flaky") }},
 		{"board-card-working", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("a1f3c9d2-oauth") }},
@@ -488,6 +491,7 @@ func TestShots(t *testing.T) {
 		{"phone-board-card", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("c3d4e5f6-forms") }},
 		{"busy-board", boardDemo},
 		{"phone-board", boardDemo},
+		{"phone-board-solo", func(a *App, f *fakeBackend) { boardDemo(a, f); a.setBoardSolo(true) }},
 		{"phone-thinking", func(a *App, f *fakeBackend) {
 			soloWorking(f, nil)
 			a.setThreads(f.Threads())

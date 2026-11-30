@@ -442,3 +442,171 @@ func TestCardAtWorkShowsWorking(t *testing.T) {
 		}
 	}
 }
+
+// settleSlide runs the clock until the panel's slide has finished: each step waits on a real timer.
+func settleSlide(a *App, u *uitest.UI) {
+	for i := 0; i < 100 && a.animStop != nil; i++ {
+		u.Advance(20 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
+	}
+	u.Settle()
+}
+
+// On the board, the title bar's chat button opens Solo's chat in the thread panel's place, beside the
+// board, which stays in view. A message sent there reaches Solo. The chat and a thread replace each
+// other in the panel without sliding it, and the button, Escape, or leaving the board close the chat.
+func TestBoardSlidesOutSoloChat(t *testing.T) {
+	const thread = "a1f3c9d2-oauth"
+	f := demoBackend()
+	a := New(f)
+	boardDemo(a, f)
+	u := uitest.New(t, a.Root, uitest.Size(1440, 900))
+	defer u.Close()
+	u.Settle()
+	if u.Has("orch-draft-area") || !u.Has("board-solo-toggle") {
+		t.Fatalf("on the board: composer %v, chat button %v", u.Has("orch-draft-area"), u.Has("board-solo-toggle"))
+	}
+	if u.Has("board-solo-waiting") {
+		t.Error("the chat button says Solo waits for an answer while it doesn't")
+	}
+
+	u.Click("board-solo-toggle")
+	settleSlide(a, u)
+	if !a.boardSolo.Peek() || a.panelAnim.Peek() != 1 || !u.Has("board-solo") || !u.Has("orch-draft-area") {
+		t.Fatalf("the chat doesn't slide out: open %v, slide %v, composer %v", a.boardSolo.Peek(), a.panelAnim.Peek(), u.Has("orch-draft-area"))
+	}
+	if !u.Get("board-solo-toggle").Checked() {
+		t.Error("the chat button isn't pressed while the chat is out")
+	}
+	for _, key := range []string{"board-col-todo", "board-col-working", "board-col-you", "board-col-landing", "board-col-done"} {
+		if !u.Has(key) {
+			t.Errorf("no %s beside Solo's chat", key)
+		}
+	}
+	// The board shows the cards to land in its columns, so Solo's chat has no merge pill there.
+	if u.Has("merge-pill") {
+		t.Error("Solo's chat on the board shows the merge pill")
+	}
+	if !u.Get("orch-draft-area").Focused() {
+		t.Error("the chat opens without the keyboard in its composer")
+	}
+	u.Type("Start on the billing flake")
+	u.Press("Enter")
+	for i := 0; i < 100 && !slices.Contains(f.sentTexts(), "Start on the billing flake"); i++ {
+		u.Advance(20 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !slices.Contains(f.sentTexts(), "Start on the billing flake") {
+		t.Fatalf("sent %q", f.sentTexts())
+	}
+
+	// A thread takes the chat's place in the panel, which stays open rather than sliding out and in.
+	a.openThread(thread, "conversation")
+	if a.panelAnim.Peek() != 1 {
+		t.Errorf("the panel slides as a thread replaces the chat: %v", a.panelAnim.Peek())
+	}
+	settleSlide(a, u)
+	if a.boardSolo.Peek() || u.Has("orch-draft-area") || u.Has("board-solo") || !u.Has("thread-panel-"+thread) {
+		t.Fatalf("a thread doesn't replace the chat: chat open %v, composer %v, thread %v",
+			a.boardSolo.Peek(), u.Has("orch-draft-area"), u.Has("thread-panel-"+thread))
+	}
+	if u.Get("board-solo-toggle").Checked() {
+		t.Error("the chat button stays pressed after a thread replaced the chat")
+	}
+
+	// And the chat takes the thread's place, closing it.
+	u.Click("board-solo-toggle")
+	if a.panelAnim.Peek() != 1 {
+		t.Errorf("the panel slides as the chat replaces a thread: %v", a.panelAnim.Peek())
+	}
+	settleSlide(a, u)
+	if a.openID.Peek() != "" || !a.boardSolo.Peek() || !u.Has("orch-draft-area") || u.Has("thread-panel-"+thread) {
+		t.Fatalf("the chat doesn't replace the thread: thread %q, chat open %v, composer %v",
+			a.openID.Peek(), a.boardSolo.Peek(), u.Has("orch-draft-area"))
+	}
+
+	u.Click("board-solo-toggle")
+	settleSlide(a, u)
+	if a.boardSolo.Peek() || a.panelAnim.Peek() != 0 || u.Has("orch-draft-area") || u.Has("board-solo") {
+		t.Fatalf("the chat doesn't slide away: open %v, slide %v, composer %v", a.boardSolo.Peek(), a.panelAnim.Peek(), u.Has("orch-draft-area"))
+	}
+
+	// Escape in the chat slides it away too, from anything but a text field, which takes Escape to
+	// let go of the keyboard (as in the thread panel). The pointer moves off the chat button first,
+	// whose tooltip Escape would hide instead.
+	u.Click("board-solo-toggle")
+	settleSlide(a, u)
+	u.Get("board-col-todo").Hover()
+	u.Get("orch-draft-attach").Focus()
+	u.Settle()
+	u.Press("Escape")
+	settleSlide(a, u)
+	if a.boardSolo.Peek() || u.Has("orch-draft-area") {
+		t.Fatal("Escape in the chat doesn't shut it")
+	}
+
+	// Waiting for the user, Solo marks the button while the chat is shut.
+	f.mu.Lock()
+	for i := range f.threads {
+		if th := &f.threads[i]; th.ID == core.OrchestratorID {
+			th.Status = core.StatusWaiting
+		}
+	}
+	f.mu.Unlock()
+	a.setThreads(f.Threads())
+	u.Settle()
+	if !u.Has("board-solo-waiting") {
+		t.Error("the chat button doesn't say Solo waits for an answer")
+	}
+
+	// Leaving the board closes the chat and its panel, so the next board starts without them.
+	u.Click("board-solo-toggle")
+	settleSlide(a, u)
+	if u.Has("board-solo-waiting") {
+		t.Error("the waiting dot stays while the chat is out")
+	}
+	cfg := a.cfg.Peek()
+	cfg.Board = false
+	a.cfg.Set(cfg)
+	u.Settle()
+	if a.boardSolo.Peek() || a.panelAnim.Peek() != 0 || u.Has("board-solo-toggle") {
+		t.Errorf("leaving the board keeps the chat: open %v, panel %v, button %v", a.boardSolo.Peek(), a.panelAnim.Peek(), u.Has("board-solo-toggle"))
+	}
+}
+
+// A compact window has no room for the panel beside the board, so Solo's chat opens in a drawer from
+// the right. A thread and the chat still replace each other.
+func TestCompactBoardOpensSoloChatInDrawer(t *testing.T) {
+	const thread = "c3d4e5f6-forms"
+	f := demoBackend()
+	a, u := newPhoneUIWith(t, f, func(a *App) { boardDemo(a, f) })
+	if u.Has("orch-draft-area") || !u.Has("board-solo-toggle") {
+		t.Fatalf("on a phone's board: composer %v, chat button %v", u.Has("orch-draft-area"), u.Has("board-solo-toggle"))
+	}
+	u.Click("board-solo-toggle")
+	settleSlide(a, u)
+	if !u.Has("board-solo-drawer") || !u.Has("orch-draft-area") || u.Has("merge-pill") {
+		t.Fatalf("the chat button opens no drawer: drawer %v, composer %v, merge pill %v",
+			u.Has("board-solo-drawer"), u.Has("orch-draft-area"), u.Has("merge-pill"))
+	}
+	u.Click("board-solo-close")
+	settleSlide(a, u)
+	if a.boardSolo.Peek() || u.Has("board-solo-drawer") || u.Has("orch-draft-area") {
+		t.Fatal("the drawer's close button doesn't shut it")
+	}
+
+	// Opening a thread closes the drawer, and opening the chat closes the thread.
+	u.Click("board-solo-toggle")
+	settleSlide(a, u)
+	a.openThread(thread, "conversation")
+	settleSlide(a, u)
+	if a.boardSolo.Peek() || u.Has("board-solo-drawer") || !u.Has("thread-panel-"+thread) {
+		t.Fatalf("a thread doesn't close the drawer: chat open %v, drawer %v, thread %v",
+			a.boardSolo.Peek(), u.Has("board-solo-drawer"), u.Has("thread-panel-"+thread))
+	}
+	a.setBoardSolo(true)
+	settleSlide(a, u)
+	if a.openID.Peek() != "" || !u.Has("board-solo-drawer") || u.Has("thread-panel-"+thread) {
+		t.Fatalf("the chat doesn't close the thread: thread %q, drawer %v", a.openID.Peek(), u.Has("board-solo-drawer"))
+	}
+}

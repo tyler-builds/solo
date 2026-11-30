@@ -74,6 +74,7 @@ type App struct {
 	panelAnim   *ui.Signal[float32] // 0 closed … 1 open
 	panelGoal   float32             // the size, in percent, the panel opens to
 	animStop    func()
+	boardSolo   *ui.Signal[bool] // on the board, the panel holds Solo's chat, for this session only (boardsolo.go)
 	settings    *ui.Signal[bool]
 	usageOpen   *ui.Signal[bool] // the Usage page is open (usagepage.go)
 	confirm     *ui.Signal[*confirmation]
@@ -224,6 +225,7 @@ func New(b Backend) *App {
 		panelSize:       ui.NewSignal(ui.Percent(50)),
 		panelAnim:       ui.NewSignal[float32](0),
 		panelGoal:       50,
+		boardSolo:       ui.NewSignal(false),
 		settings:        ui.NewSignal(false),
 		usageOpen:       ui.NewSignal(false),
 		confirm:         ui.NewSignal[*confirmation](nil),
@@ -767,6 +769,8 @@ func (a *App) Root(ctx *ui.Context) ui.Element {
 		Child(ui.Component(a.lightboxDialog)).
 		Child(ui.Component(a.focusWatch)).
 		Child(ui.Component(a.threadsDrawer)).
+		Child(ui.Component(a.boardSoloDrawer)).
+		Child(ui.Component(a.boardWatch)).
 		Child(palette).
 		Child(ui.Toaster().Key("toaster"))
 }
@@ -796,6 +800,9 @@ func (a *App) titleBar(ctx *ui.Context) ui.Element {
 	}
 	if u := a.updateButton(ctx); u != nil {
 		trailing = append(trailing, u)
+	}
+	if a.cfg.Get().Board {
+		trailing = append(trailing, ui.Component(a.boardSoloToggle))
 	}
 	trailing = append(trailing, a.viewToggle(ctx))
 	trailing = append(trailing, ui.IconButton(icons.Settings).Ghost().Small().Label("Settings").Tooltip("Settings").
@@ -841,7 +848,7 @@ func (a *App) compactBar(ctx *ui.Context) ui.Element {
 		title = title.
 			Child(brandMark(20)).
 			Child(ui.Text("Board").FontSize(14).Semibold().NoWrap())
-		trailing = append(trailing, a.viewToggle(ctx))
+		trailing = append(trailing, ui.Component(a.boardSoloToggle), a.viewToggle(ctx))
 	} else {
 		title = title.
 			Child(brandMark(20)).
@@ -928,15 +935,23 @@ func (a *App) center(ctx *ui.Context) ui.Element {
 		Child(inset(ctx, view))
 	anim := a.panelAnim.Get()
 	var main ui.Element = orch
-	if anim > 0 && a.openID.Get() != "" {
+	// On the board the panel holds Solo's chat or a thread, one at a time.
+	solo := onBoard && a.boardSolo.Get()
+	if anim > 0 && (a.openID.Get() != "" || solo) {
+		var held ui.Element = ui.Component(a.threadPanel)
+		shut, label := a.closeThread, "Thread"
+		if solo {
+			held = ui.Div().Column().Size(ui.Full, ui.Full).Key("board-solo").Child(ui.Component(a.orchestratorView))
+			shut, label = func() { a.setBoardSolo(false) }, "Solo"
+		}
 		panel := ui.Div().Column().Size(ui.Full, ui.Full).PaddingBottom(space2).PaddingRight(space2).
 			OnKeyDown(func(e *ui.KeyEvent) {
 				if e.Key == input.KeyEscape {
 					e.StopPropagation()
-					a.closeThread()
+					shut()
 				}
 			}).
-			Child(inset(ctx, ui.Component(a.threadPanel)))
+			Child(inset(ctx, held))
 		var content ui.Element = panel
 		pane := ui.Pane(nil)
 		if anim >= 1 {
@@ -949,7 +964,7 @@ func (a *App) center(ctx *ui.Context) ui.Element {
 				Child(ui.Div().Column().Width(ui.Px(final)).Height(ui.Full).Shrink(0).Opacity(anim).Child(panel))
 			pane = ui.Pane(content).Size(ui.Percent(a.panelGoal * anim)).Min(ui.Px(0)).Max(ui.Percent(75))
 		}
-		pane = pane.Key("thread").Label("Thread")
+		pane = pane.Key("thread").Label(label)
 		thin := ui.Style{Width: ui.Px(space2), Background: t.Panel}
 		mainLabel := "Solo"
 		if onBoard {
@@ -1006,7 +1021,8 @@ func (a *App) compactCenter(ctx *ui.Context) ui.Element {
 
 // openThread shows a thread beside the orchestrator, on a tab ("conversation" or "changes").
 func (a *App) openThread(id, tab string) {
-	a.drawer.Set(false) // a compact window's drawer gives way to the thread
+	a.drawer.Set(false)    // a compact window's drawer gives way to the thread
+	a.boardSolo.Set(false) // and so does Solo's chat on the board, which the thread replaces
 	a.openTab.Set(tab)
 	a.openID.Set(id)
 	a.animatePanel(1, nil)
@@ -1016,15 +1032,20 @@ func (a *App) openThread(id, tab string) {
 // covered the window, and has nowhere to slide to.
 func (a *App) closeThread() {
 	if a.compact {
-		if a.animStop != nil {
-			a.animStop()
-			a.animStop = nil
-		}
-		a.panelAnim.Set(0)
+		a.snapPanel(0)
 		a.openID.Set("")
 		return
 	}
 	a.animatePanel(0, func() { a.openID.Set("") })
+}
+
+// snapPanel opens the panel (to 1) or closes it (to 0) at once, stopping any slide. UI thread only.
+func (a *App) snapPanel(to float32) {
+	if a.animStop != nil {
+		a.animStop()
+		a.animStop = nil
+	}
+	a.panelAnim.Set(to)
 }
 
 // animatePanel eases the panel open (to 1) or closed (to 0), then runs done. UI thread only.
