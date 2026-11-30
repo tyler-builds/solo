@@ -513,6 +513,9 @@ func TestShots(t *testing.T) {
 		{"board-card-deferred", func(a *App, f *fakeBackend) { planningCard(a, f, true); a.openCard("e1e2e3e4-readme") }},
 		{"board-deferred", func(a *App, f *fakeBackend) { planningCard(a, f, true) }},
 		{"phone-board-card", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("c3d4e5f6-forms") }},
+		// A card whose reviewer took the user's reply and ended its turn with a command still running in
+		// the background, which it waits on before the card moves on.
+		{"board-card-lead-waiting", func(a *App, f *fakeBackend) { leadWaitingCard(a, f); a.openCard("c3d4e5f6-forms") }},
 		// A card whose PR conflicts with its base branch: in Your turn, and open beside the board.
 		{"board-conflicts", conflictsDemo},
 		{"rail-conflicts", func(a *App, f *fakeBackend) {
@@ -875,6 +878,20 @@ func planningCard(a *App, f *fakeBackend, deferred bool) {
 			th.HasWorktree, th.Dir, th.WorktreePath, th.Branch = true, "/tmp/wt/"+th.ID, "/tmp/wt/"+th.ID, "solo/e1e2e3e4"
 			th.Parts = []core.PartView{{Part: core.Part{Repo: th.RepoPath, Worktree: th.WorktreePath, Branch: th.Branch,
 				BaseBranch: "main", BaseCommit: "abc123"}, Name: "docs"}}
+		}
+	}
+	a.setThreads(f.Threads())
+}
+
+// leadWaitingCard is the board with the settings card's reviewer waiting on work it runs in the
+// background, after the user's reply.
+func leadWaitingCard(a *App, f *fakeBackend) {
+	boardDemo(a, f)
+	for i := range f.threads {
+		if th := &f.threads[i]; th.ID == "c3d4e5f6-forms" {
+			th.Status = core.StatusIdle
+			th.Card.Phase, th.Card.Waiting = core.CardReplying, true
+			th.Card.Ask, th.Card.AskAt = "Throw it up on my Cloudflare account", time.Now().Add(-3*time.Minute)
 		}
 	}
 	a.setThreads(f.Threads())

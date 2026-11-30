@@ -35,6 +35,9 @@ func cardPhaseLine(th core.ThreadView) string {
 	if th.Card == nil {
 		return ""
 	}
+	if th.Card.Waiting && th.Card.Phase != core.CardBuilding && th.Card.Phase != core.CardReview {
+		return "Solo is waiting on work it runs in the background"
+	}
 	switch th.Card.Phase {
 	case core.CardPlanning:
 		return "Solo is reading the code and writing the brief"

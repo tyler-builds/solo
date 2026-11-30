@@ -87,8 +87,14 @@ type thread struct {
 	// prompt is sent.
 	fromUser bool
 	// leadAction is what a card lead's card tool call queued this turn, acted on when the turn ends
-	// (card.go).
-	leadAction *leadReply
+	// (card.go). leadHeld is a call from a turn already over that waits to be acted on: one for the
+	// builder, from a turn that ended with background work still running, until that work is done (or
+	// one the next turn started before cardSettled took it). A newer call replaces it.
+	leadAction, leadHeld *leadReply
+	// leadCarry: the lead's last turn ended with background work running and Solo acted on it, so its
+	// next turns (the one Claude starts to read that work) are still the lead's to act on, whatever the
+	// card's phase. Not saved: a restart's carrying on isn't.
+	leadCarry bool
 	// cardOver: a card's builder whose work is over (landed, done or discarded), so the end of its own
 	// or its leads' last turns moves nothing (closeLeads). Restore clears it. Not saved.
 	cardOver bool

@@ -21,8 +21,9 @@ package core
 // Go drives the loop: each lead ends its turn with one call to its card tools (brief_builder, send_back,
 // answer_builder, report; cardTools). A call is only queued (leadTool), and cardSettled acts on it once
 // the lead's turn is over, so the builder never works while a lead is still running things in the same
-// worktree. Two more card tools, add_repo and remove_repo, change the card's repositories at once and
-// don't end the turn (cardfolders.go). The user reads only reviews, and never talks to the builder directly. Solo's own
+// worktree; a report shows at once even when the turn leaves background work running, as that work may
+// be waiting on the user. Two more card tools, add_repo and remove_repo, change the card's repositories
+// at once and don't end the turn (cardfolders.go). The user reads only reviews, and never talks to the builder directly. Solo's own
 // conversation hears nothing about cards.
 //
 // A card in a folder that isn't in git, or has no commits yet, works in the folder itself (Part.InPlace),
@@ -298,7 +299,7 @@ func cardTools(role string) []agent.ToolSpec {
 				"description": "review: the work is done for the user to look at. input: you need the user's answer or decision first. blocked: it can't be done (missing access, a failing step the builder couldn't fix)."},
 		}})
 	report := agent.ToolSpec{Name: toolReport,
-		Description: "Your message to the user: the only thing they read of this card." + toolsRule,
+		Description: "Your message to the user: the only thing they read of this card. It shows when you end your turn, even with commands still running in the background: when the user must do something first (approve a login, say), report it rather than wait for it." + toolsRule,
 		InputSchema: reportSchema}
 	if role == CardReviewer {
 		fix := agent.ToolSpec{Name: toolFix,
@@ -346,6 +347,9 @@ func (c *Core) leadTool(t *thread, name string, args json.RawMessage) (string, b
 	}
 	var r leadReply
 	queued := "Queued: the builder gets this when you end your turn. End your turn now."
+	if len(t.bg) > 0 {
+		queued = "Queued: the builder gets this when you end your turn and the work you run in the background is done. End your turn now."
+	}
 	// Sending the builder back from a review is a round of fixes whichever tool does it, so brief_builder
 	// can't get round cardMaxRounds.
 	if name == toolBrief && cs.Phase == CardReviewing {
@@ -432,13 +436,14 @@ func (c *Core) updateCard(builderID string, f func(*CardState)) {
 		c.mu.Unlock()
 		return
 	}
-	before := cs.Phase
+	before, beforeAt := cs.Phase, cs.ReviewAt
 	f(cs)
 	c.setCardLocked(b, *cs)
 	v := c.viewLocked(b)
 	c.mu.Unlock()
+	// A review that replaces the one the user sees (its lead reported again) is news too.
 	c.notify(Change{Kind: ChangeThread, ThreadID: builderID, PrevStatus: v.Status, Status: v.Status,
-		CardReady: cs.Phase == CardReview && before != CardReview})
+		CardReady: cs.Phase == CardReview && (before != CardReview || !cs.ReviewAt.Equal(beforeAt))})
 }
 
 // cardFail ends a card's work with a review that says what went wrong.
@@ -501,7 +506,7 @@ func (c *Core) toLead(builderID, phase, text string, files []string) {
 
 // toLeadID sends one of the card's leads a message from Solo.
 func (c *Core) toLeadID(builderID, leadID, phase, text string, files []string) {
-	c.updateCard(builderID, func(cs *CardState) { cs.Phase = phase })
+	c.updateCard(builderID, func(cs *CardState) { cs.Phase, cs.Waiting = phase, false })
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if err := c.send(ctx, leadID, text, files, true, FromSolo, ""); err != nil {
@@ -642,15 +647,57 @@ func (c *Core) cardSettled(id string) {
 		return
 	}
 	status := t.row.Status
-	if Active(status) {
+	lead := t.row.Kind == store.KindLead
+	if Active(status) && !(lead && status == StatusBackground) {
 		c.mu.Unlock()
-		return // background work, or a question: not done yet
+		return // a question, background work of the builder's, or a turn already under way: not done yet
 	}
 	builderID := b.row.ID
-	if t.row.Kind == store.KindLead {
+	if lead {
 		text, errText, phase, rounds := t.row.Summary, t.row.Error, cs.Phase, cs.Rounds
+		// The turn's call, or one an earlier turn left waiting; the newer one wins.
 		action := t.leadAction
-		t.leadAction = nil
+		if action == nil {
+			action = t.leadHeld
+		}
+		t.leadAction, t.leadHeld = nil, nil
+		// A turn in a review or a build isn't Solo's to act on (a restart's carrying on, say), unless it
+		// carries on from one Solo acted on while the lead's background work ran.
+		carry := t.leadCarry
+		ours := carry || (phase != CardReview && phase != CardBuilding)
+		if status == StatusBackground {
+			if !ours {
+				c.mu.Unlock()
+				return
+			}
+			// The turn is over, but work it started still runs. What it tells the user shows now: the
+			// work may be waiting on the user. What it hands the builder waits until the work is done
+			// and the turn Claude starts to read it ends, so the builder never works while its lead
+			// still runs things in the same worktree; that turn may call a tool of its own instead.
+			t.leadCarry = true
+			if action == nil || action.kind != "review" {
+				t.leadHeld = action
+				show := phase != CardReview && !cs.Waiting
+				if show {
+					cs.Waiting = true
+					c.setCardLocked(b, *cs)
+				}
+				v := c.viewLocked(b)
+				c.mu.Unlock()
+				if show {
+					c.notify(Change{Kind: ChangeThread, ThreadID: builderID, PrevStatus: v.Status, Status: v.Status})
+				}
+				return
+			}
+			c.mu.Unlock()
+			c.showReview(builderID, *action)
+			return
+		}
+		t.leadCarry = false
+		if cs.Waiting {
+			cs.Waiting = false
+			c.setCardLocked(b, *cs)
+		}
 		var pending *PendingQuestion
 		for key, qs := range b.askQs {
 			if SecretOf(qs) == nil {
@@ -668,8 +715,11 @@ func (c *Core) cardSettled(id string) {
 			})
 			return
 		}
-		if phase == CardReview || phase == CardBuilding {
-			return // a turn that wasn't Solo's to act on (a restart's carrying on, say)
+		if !ours {
+			return
+		}
+		if action == nil && carry && phase == CardReview {
+			return // it reported while its background work ran, and has nothing new
 		}
 		r := leadFallback(text)
 		if action != nil {
@@ -841,10 +891,32 @@ func (c *Core) leadDone(builderID string, r leadReply, rounds int, pending *Pend
 		if c.conflictsAfterReview(builderID, r) {
 			return
 		}
-		c.updateCard(builderID, func(cs *CardState) {
-			cs.Phase, cs.Need, cs.Review, cs.ReviewAt = CardReview, r.need, r.body, now()
-		})
+		c.showReview(builderID, r)
 	}
+}
+
+// showReview shows the user a lead's review.
+func (c *Core) showReview(builderID string, r leadReply) {
+	c.updateCard(builderID, func(cs *CardState) {
+		cs.Phase, cs.Need, cs.Review, cs.ReviewAt = CardReview, r.need, r.body, now()
+	})
+}
+
+// leadTurnStartLocked readies a card's lead for a new turn: a call an earlier turn queued waits as
+// leadHeld, so it neither blocks this turn's call nor stands in for it, and the card no longer says
+// the lead waits on its background work. Call with c.mu held; notify the changes after.
+func (c *Core) leadTurnStartLocked(t *thread) []Change {
+	if t.leadAction != nil {
+		t.leadHeld, t.leadAction = t.leadAction, nil
+	}
+	b, _, cs := c.cardOfLocked(t.row.ID)
+	if cs == nil || !cs.Waiting {
+		return nil
+	}
+	cs.Waiting = false
+	c.setCardLocked(b, *cs)
+	v := c.viewLocked(b)
+	return []Change{{Kind: ChangeThread, ThreadID: b.row.ID, PrevStatus: v.Status, Status: v.Status}}
 }
 
 // setBuilderModel puts the builder on the model and effort a lead's brief named, if any, before the brief
