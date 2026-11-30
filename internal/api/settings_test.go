@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tyler-builds/solo/internal/core"
 )
@@ -70,6 +71,11 @@ func TestSettingsPatchEveryField(t *testing.T) {
 			f.Set(reflect.ValueOf([]string{"v"}))
 		case reflect.Map:
 			f.Set(reflect.ValueOf(map[string]string{"k": "v"}))
+		case reflect.Struct:
+			if f.Type() != reflect.TypeOf(time.Time{}) {
+				t.Fatalf("%s: a kind of setting the patch doesn't handle: %s", typ.Field(i).Name, f.Type())
+			}
+			f.Set(reflect.ValueOf(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)))
 		default:
 			t.Fatalf("%s: a kind of setting the patch doesn't handle: %s", typ.Field(i).Name, f.Kind())
 		}

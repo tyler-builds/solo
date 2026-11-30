@@ -438,6 +438,12 @@ type Settings struct {
 	// Board shows the worker threads as a board of cards (To do, Working, Your turn, Landing, Done) in
 	// place of the rail and Solo's conversation.
 	Board bool `json:"board,omitempty"`
+	// BoardClearedAt is when the user last cleared the board's Done column: what finished by then no
+	// longer shows there, though it stays in History.
+	BoardClearedAt time.Time `json:"boardClearedAt,omitzero"`
+	// BoardClearedCards are the cards cleared from the Done column one at a time, by thread ID, with
+	// when each had finished (RFC 3339): one that finishes again later shows again.
+	BoardClearedCards map[string]string `json:"boardClearedCards,omitempty"`
 	// A board card's leads (card.go): the briefer that reads the code and briefs the builder, and the
 	// reviewer that reviews its work. An empty model is Solo's (with Solo's effort when the effort is
 	// empty too).
