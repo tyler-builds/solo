@@ -250,6 +250,10 @@ type Part struct {
 	BaseBranch string    `json:"baseBranch,omitempty"`
 	BaseCommit string    `json:"baseCommit,omitempty"`
 	PR         *forge.PR `json:"pr,omitempty"`
+	// PastPRs are the addresses of the closed or merged pull requests a restore let go of. The branch
+	// it recreates has the same name, so without them Solo would find the old pull request again and
+	// close the thread it just reopened.
+	PastPRs []string `json:"pastPRs,omitempty"`
 	// InPlace: Repo isn't in git (or has no commits), so the worker works directly in it, as t3code
 	// does: no worktree, branch or merge, and nothing of it is ever removed.
 	InPlace bool `json:"inPlace,omitempty"`

@@ -102,6 +102,9 @@ func (c *Core) findPRs(ctx context.Context, id string) {
 	if !ok || !v.IsWorker || Finished(v.Status) {
 		return
 	}
+	// Those the thread finished with before it was restored aren't to be linked again; dropping them
+	// from the hints also stops them being tried again.
+	hints = slices.DeleteFunc(hints, func(u string) bool { return pastPR(v, u) })
 	var used []string // hints linked, or that belong to no part of the thread
 	for _, p := range v.Parts {
 		if p.InPlace || p.Worktree == "" || p.Forge == forge.None || (p.PR != nil && p.PR.State != forge.StateClosed) {
@@ -160,13 +163,19 @@ func (c *Core) findPRs(ctx context.Context, id string) {
 	c.mu.Lock()
 	if t := c.threads[id]; t != nil {
 		keep := slices.DeleteFunc(slices.Concat(t.prHints, hints), func(u string) bool {
-			return slices.Contains(used, u) || !ours(u) ||
+			return slices.Contains(used, u) || !ours(u) || pastPR(v, u) ||
 				slices.ContainsFunc(t.parts, func(p *part) bool { return p.PR != nil && p.PR.URL == u })
 		})
 		slices.Sort(keep)
 		t.prHints = slices.Compact(keep)
 	}
 	c.mu.Unlock()
+}
+
+// pastPR reports whether u is a pull request one of the thread's parts finished with before it was
+// restored.
+func pastPR(v ThreadView, u string) bool {
+	return slices.ContainsFunc(v.Parts, func(p PartView) bool { return slices.Contains(p.PastPRs, u) })
 }
 
 // prByHead finds an open or merged pull request from a branch the thread pushed: its own branch, or
@@ -192,8 +201,8 @@ func (c *Core) prByHead(ctx context.Context, client *forge.Client, v ThreadView,
 			if pr.State == forge.StateClosed || pr.Created.Before(v.CreatedAt.Add(-prGrace)) {
 				continue
 			}
-			if p.PR != nil && p.PR.URL == pr.URL {
-				continue // the closed one it has
+			if (p.PR != nil && p.PR.URL == pr.URL) || slices.Contains(p.PastPRs, pr.URL) {
+				continue // the closed one it has, or one it finished with before it was restored
 			}
 			if pick == nil || (pr.State == forge.StateOpen && pick.State != forge.StateOpen) {
 				pick = &prs[i]

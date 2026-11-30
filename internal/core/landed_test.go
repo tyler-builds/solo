@@ -420,3 +420,56 @@ func TestDoneKeepsUnlandedWork(t *testing.T) {
 		t.Fatalf("restored %+v", v)
 	}
 }
+
+// mergedByOwnPR pushes the worker's branch and has a pull request from it, opened after the thread,
+// merge on the forge: Solo links it and closes the thread as merged.
+func mergedByOwnPR(t *testing.T, e *env, gh, id string, number int) {
+	t.Helper()
+	v, _ := e.c.Thread(id)
+	mustGit(t, v.WorktreePath, "add", "-A")
+	mustGit(t, v.WorktreePath, "commit", "-q", "--allow-empty", "-m", "work")
+	mustGit(t, v.WorktreePath, "push", "-q", "-u", "origin", v.Branch)
+	list := fmt.Sprintf(`[{"number":%d,"url":"https://github.com/acme/proj/pull/%d","state":"MERGED","isDraft":false,"headRefName":%q,"createdAt":%q}]`,
+		number, number, v.Branch, time.Now().UTC().Format(time.RFC3339))
+	if err := os.WriteFile(filepath.Join(gh, "list.json"), []byte(list), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	setOwnView(t, gh, number, "MERGED", v.Branch)
+	e.c.countChanges(id)
+	waitStatus(t, e.c, id, StatusMerged)
+}
+
+// A message reopens a thread whose own pull request merged, on a new branch of the same name. The old
+// pull request, still listed for that branch, isn't linked again: not when Solo next looks, and not
+// after a restart, so the reopened thread isn't closed as merged a second later.
+func TestReopenedThreadIgnoresItsMergedPR(t *testing.T) {
+	gh := fakeGHOwn(t)
+	e := newEnv(t)
+	withOrigin(t, e)
+	ctx := context.Background()
+	v, err := e.c.CreateWorker(ctx, WorkerSpec{Repo: "proj", Title: "Icons", Prompt: "write icon.svg hexagon"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, e.c, v.ID, StatusIdle)
+	mergedByOwnPR(t, e, gh, v.ID, 17)
+
+	if err := e.c.Send(ctx, v.ID, "write more.txt again"); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, e.c, v.ID, StatusIdle)
+	check := func(c *Core, when string) {
+		t.Helper()
+		c.countChanges(v.ID)
+		v, _ := c.Thread(v.ID)
+		if Finished(v.Status) || !v.DoneAt.IsZero() || !v.HasWorktree || v.PR != nil {
+			t.Fatalf("%s: thread %s, done at %v, worktree %v, PR %+v", when, v.Status, v.DoneAt, v.HasWorktree, v.PR)
+		}
+		if len(v.Parts) != 1 || len(v.Parts[0].PastPRs) != 1 {
+			t.Fatalf("%s: past PRs %+v", when, v.Parts)
+		}
+	}
+	check(e.c, "reopened")
+	e.c.Close()
+	check(e.open(t), "after a restart")
+}
