@@ -32,6 +32,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -90,9 +91,17 @@ func (c *Core) newLeadThreadLocked(b *thread, role string) *thread {
 
 // newLeadLocked makes the briefer of a new card whose builder is b, and links the two. Call with c.mu
 // held. picked says Solo picked the card's folders from the user's words (routeCard).
-func (c *Core) newLeadLocked(b *thread, ask string, files []string, picked bool) *thread {
+//
+// deferred: Solo only guessed the card's repositories, so nothing is made until the briefer settles
+// them (CardState.Deferred). The briefer then has a folder of its own, the card's threadDir now: kept,
+// since the card's title (and with it its threadDir) may change.
+func (c *Core) newLeadLocked(b *thread, ask string, files []string, picked, deferred bool) *thread {
 	lead := c.newLeadThreadLocked(b, CardBriefer)
-	bc, _ := json.Marshal(CardState{Lead: lead.row.ID, Phase: CardPlanning, Ask: ask, AskFiles: files, AskAt: now(), Picked: picked})
+	if deferred {
+		lc, _ := json.Marshal(CardState{Builder: b.row.ID, Role: CardBriefer, Dir: c.threadDir(b.row)})
+		lead.row.Card = string(lc)
+	}
+	bc, _ := json.Marshal(CardState{Lead: lead.row.ID, Phase: CardPlanning, Ask: ask, AskFiles: files, AskAt: now(), Picked: picked, Deferred: deferred})
 	b.row.Card = string(bc)
 	return lead
 }
@@ -124,7 +133,9 @@ func (c *Core) reviewerFor(builderID string) (id string, made bool, err error) {
 }
 
 // leadParams are the session parameters of a card's lead: in its builder's worktree, with tools that
-// only read.
+// only read. The briefer of a card whose repositories Solo only guessed runs in a folder of its own
+// (CardState.Dir on the lead), from before any worktree is made, and reads every folder of the user's
+// repositories.
 func (c *Core) leadParams(row store.Thread) agent.OpenParams {
 	c.mu.Lock()
 	dir := ""
@@ -134,9 +145,23 @@ func (c *Core) leadParams(row store.Thread) agent.OpenParams {
 	var extra []string
 	if b := c.threads[cs.Builder]; b != nil {
 		dir, inPlace, extra = c.sessionDir(b.row), b.inPlace(), c.outsideDirs(b.row)
+		if cs.Dir != "" {
+			dir, extra = cs.Dir, slices.Clone(c.settings.Folders)
+			for _, p := range b.parts {
+				if p.Worktree != "" && !within(p.Worktree, dir) {
+					extra = append(extra, p.Worktree)
+				}
+			}
+		}
 	}
 	s := c.settings
 	c.mu.Unlock()
+	if cs.Dir != "" {
+		// Done removes it, empty, with the card's worktrees; the session finds it again.
+		if err := os.MkdirAll(cs.Dir, 0o755); err != nil {
+			c.log.Warn("card: making the briefer's folder", "dir", cs.Dir, "err", err)
+		}
+	}
 	instructions := leadInstructions(s, cs.Role)
 	if inPlace {
 		instructions += inPlaceLeadNote
@@ -482,7 +507,8 @@ func (c *Core) toBuilder(builderID, text string, files []string) {
 // foldersNote heads what changed in a card's folders, in the builder's next brief or fix (toBuilder).
 const foldersNote = "The repositories you work in changed since your last instructions:\n"
 
-// cardPlan starts a new card: its worktree is ready, and the lead briefs the builder.
+// cardPlan starts a new card: its worktree is ready (or, deferred, its repositories are only Solo's
+// guess), and the lead briefs the builder.
 func (c *Core) cardPlan(builderID string) {
 	c.mu.Lock()
 	b, _, cs := c.cardOfLocked(builderID)
@@ -492,13 +518,43 @@ func (c *Core) cardPlan(builderID string) {
 	}
 	ask, files := cs.Ask, cs.AskFiles
 	var where string
-	if cs.Picked {
+	tail := "Read what you need, then call brief_builder, or report with need \"input\" to ask the user first. " +
+		"If the task needs a repository the card doesn't have, or not one it has, add_repo and remove_repo change the card's repositories, now or later."
+	switch {
+	case cs.Deferred:
+		where, tail = c.deferredNote(b), ""
+	case cs.Picked:
 		where = c.pickedNote(b)
 	}
 	c.mu.Unlock()
-	c.toLead(builderID, CardPlanning, "New card from the user:\n\n"+ask+"\n\n"+where+
-		"Read what you need, then call brief_builder, or report with need \"input\" to ask the user first. "+
-		"If the task needs a repository the card doesn't have, or not one it has, add_repo and remove_repo change the card's repositories, now or later.", files)
+	c.toLead(builderID, CardPlanning, strings.TrimSpace("New card from the user:\n\n"+ask+"\n\n"+where+tail), files)
+}
+
+// deferredNote tells the briefer of a card whose repositories Solo only guessed (CardState.Deferred)
+// that nothing is made yet, which repositories it can choose from, and how to settle them before the
+// builder starts. Call with c.mu held.
+func (c *Core) deferredNote(b *thread) string {
+	guess := b.repos()
+	var w strings.Builder
+	fmt.Fprintf(&w, "The user didn't say where. Nothing is made for this card yet: Solo's guess is %s, and it is only a guess.\n\n", strings.Join(guess, " and "))
+	w.WriteString("The repositories Solo knows:\n")
+	for _, r := range c.repos {
+		mark := ""
+		if slices.Contains(guess, r) {
+			mark = " (on the card now)"
+		}
+		fmt.Fprintf(&w, "- %s: %s%s\n", filepath.Base(r), r, mark)
+	}
+	if len(c.plain) > 0 {
+		fmt.Fprintf(&w, "Folders outside git, which a card can't add: %s.\n", strings.Join(c.plain, ", "))
+	}
+	w.WriteString(`
+Find where the change actually belongs before you choose. The symptom the user sees may be in one repository and the cause in another (an app, and the API or database code it calls), so follow it through the code. These are the user's own checkouts: they may be on any branch, with uncommitted work, so only read them; the builder's worktrees start from the latest commit of each one's default branch.
+
+Then set the card to exactly the repositories that need changes, with add_repo and remove_repo, and call brief_builder saying what to do in each. Their worktrees are made when you brief the builder. If you can't tell where the change belongs, or it belongs in a folder outside git, call report with need "input" to ask the user.
+
+`)
+	return w.String()
 }
 
 // pickedNote tells the briefer of a card whose folders Solo picked from the user's words (routeCard)
@@ -707,10 +763,26 @@ func (c *Core) leadDone(builderID string, r leadReply, rounds int, pending *Pend
 		}
 		c.mu.Lock()
 		var files []string
-		if b, _, cs := c.cardOfLocked(builderID); b != nil && cs != nil && (cs.Phase == CardPlanning || cs.Phase == CardReplying) {
-			files = cs.AskFiles // the builder sees what the user attached
+		deferred := false
+		if b, _, cs := c.cardOfLocked(builderID); b != nil && cs != nil {
+			if cs.Phase == CardPlanning || cs.Phase == CardReplying {
+				files = cs.AskFiles // the builder sees what the user attached
+			}
+			deferred = cs.Deferred
 		}
 		c.mu.Unlock()
+		if deferred {
+			// The briefer has settled the card's repositories: their worktrees are made now, before
+			// the builder's session opens in them.
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			err := c.makeWorktrees(ctx, builderID)
+			cancel()
+			if err != nil {
+				c.cardFail(builderID, "Solo couldn't make the card's worktrees: "+err.Error())
+				return
+			}
+			go c.countChanges(builderID)
+		}
 		c.toBuilder(builderID, r.body, files)
 	case "fix":
 		if rounds >= cardMaxRounds {

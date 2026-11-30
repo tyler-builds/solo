@@ -162,8 +162,13 @@ type CardState struct {
 	// Dir, on a builder: the folder its session and its leads' run in, fixed when its worktrees are
 	// first made (pinLayoutLocked). Claude keys a session by its folder, so it never moves, though
 	// add_repo and remove_repo change the card's folders. "" on a card made before it was kept, and on
-	// one in place.
+	// one in place. On the briefer of a deferred card: its own folder, the card's threadDir when it
+	// was made, where its session runs for the card's whole life (leadParams).
 	Dir string `json:"dir,omitempty"`
+	// Deferred, on a builder: the user named no folder and Solo only guessed the card's repositories
+	// (routeCard), so nothing is made until the briefer has settled them: its worktrees and branch are
+	// made at its first brief (makeWorktrees), which clears this.
+	Deferred bool `json:"deferred,omitempty"`
 	// Folders, on a builder: what add_repo and remove_repo changed since the builder was last briefed,
 	// for its next brief or fix (toBuilder).
 	Folders string `json:"folders,omitempty"`

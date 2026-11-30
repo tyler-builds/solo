@@ -485,6 +485,12 @@ func TestShots(t *testing.T) {
 			a.openCard("c3d4e5f6-forms")
 		}},
 		{"board-card-history", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("c3d4e5f6-forms"); a.cardTab.Set("history") }},
+		// A card planning in the folder the user named: its worktree is made before the briefer reads.
+		{"board-card-planning", func(a *App, f *fakeBackend) { planningCard(a, f, false); a.openCard("e1e2e3e4-readme") }},
+		// A card that named no folder, planning: nothing is made yet, and its repositories are the ones
+		// the briefer has settled on so far.
+		{"board-card-deferred", func(a *App, f *fakeBackend) { planningCard(a, f, true); a.openCard("e1e2e3e4-readme") }},
+		{"board-deferred", func(a *App, f *fakeBackend) { planningCard(a, f, true) }},
 		{"phone-board-card", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("c3d4e5f6-forms") }},
 		{"busy-board", boardDemo},
 		{"phone-board", boardDemo},
@@ -809,4 +815,31 @@ func attachShot(t *testing.T, uploading bool) func(a *App, f *fakeBackend) {
 		a.orchDraft.Set("Also use the spec for the payment flow.")
 		a.orchAttachments.Set([]attachment{{id: 1, ref: sampleScreenshot(dir, color.RGBA{200, 140, 60, 255}), image: true}, pdf})
 	}
+}
+
+// planningCard is the board with its README card planning: in the worktree of the folder the user
+// named, or, deferred, in no worktree yet, with the two repositories its briefer has chosen so far.
+func planningCard(a *App, f *fakeBackend, deferred bool) {
+	boardDemo(a, f)
+	for i := range f.threads {
+		th := &f.threads[i]
+		if th.ID != "e1e2e3e4-readme" {
+			continue
+		}
+		th.Status = core.StatusIdle
+		if deferred {
+			th.Card.Deferred = true
+			th.HasWorktree, th.Dir, th.WorktreePath, th.Branch, th.BaseBranch, th.BaseCommit = false, "", "", "", "", ""
+			th.Parts = []core.PartView{
+				{Part: core.Part{Repo: "/home/dev/code/docs"}, Name: "docs", Changed: -1},
+				{Part: core.Part{Repo: "/home/dev/code/web"}, Name: "web", Changed: -1},
+			}
+			th.Changed = -1
+		} else {
+			th.HasWorktree, th.Dir, th.WorktreePath, th.Branch = true, "/tmp/wt/"+th.ID, "/tmp/wt/"+th.ID, "solo/e1e2e3e4"
+			th.Parts = []core.PartView{{Part: core.Part{Repo: th.RepoPath, Worktree: th.WorktreePath, Branch: th.Branch,
+				BaseBranch: "main", BaseCommit: "abc123"}, Name: "docs"}}
+		}
+	}
+	a.setThreads(f.Threads())
 }

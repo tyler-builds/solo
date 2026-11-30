@@ -42,10 +42,10 @@ func folderTools() []agent.ToolSpec {
 	}
 	return []agent.ToolSpec{
 		{Name: toolAddRepo,
-			Description: "Add a repository to this card when the task needs one it doesn't have. Solo makes a git worktree of it on the card's branch, from the latest commit of its default branch, and tells you its path; the builder hears of it with its next instructions, so say in them what to do there. It takes effect at once and doesn't end your turn.",
+			Description: "Add a repository to this card when the task needs one it doesn't have. Before the builder's first brief, it only joins the card's list: its worktree is made, with the others', when you call brief_builder. After that, Solo makes a git worktree of it at once, on the card's branch, from the latest commit of its default branch, and tells you its path; the builder hears of it with its next instructions. Either way, say in the builder's instructions what to do there. It takes effect at once and doesn't end your turn.",
 			InputSchema: repo("The repository's folder name or path, as Solo knows it.")},
 		{Name: toolRemoveRepo,
-			Description: "Take a repository off this card when the task doesn't need it. Solo removes its worktree; its branch goes too, unless it has commits, which keeps it. The folder your session runs in, a repository with an open pull request, and the card's only repository stay, and nothing is removed while the builder works. It takes effect at once and doesn't end your turn.",
+			Description: "Take a repository off this card when the task doesn't need it. Before the builder's first brief, it only leaves the card's list, and any of them can, Solo's guess too, as long as one stays: add the right one first. After that, Solo removes its worktree; its branch goes too, unless it has commits, which keeps it, and the folder the card's sessions run in, a repository with an open pull request and the card's only repository stay, and nothing is removed while the builder works. It takes effect at once and doesn't end your turn.",
 			InputSchema: repo("The repository's folder name or path, one of the card's.")},
 	}
 }
@@ -135,8 +135,16 @@ func (c *Core) addCardPart(ctx context.Context, builderID, name string) (string,
 	for _, p := range b.parts {
 		if p.Repo == repo {
 			c.mu.Unlock()
+			if p.Worktree == "" {
+				return "", fmt.Errorf("%s is already on the card", repo)
+			}
 			return "", fmt.Errorf("%s is already on the card, at %s", repo, p.Worktree)
 		}
+	}
+	if cs := b.card(); cs.Deferred {
+		// Nothing is made before the first brief: the list changes, and makeWorktrees makes them all.
+		b.parts = append(b.parts, &part{Part: Part{Repo: repo}, changed: -1})
+		return c.deferredChangeLocked(b, fmt.Sprintf("Added %s to the card. Its worktree is made, with the others', when you brief the builder.", repo))
 	}
 	if b.parts[0].Worktree == "" {
 		// Its worktrees aren't made yet: startWorker makes this one with the others. Once it has begun
@@ -235,7 +243,12 @@ func (c *Core) removeCardPart(ctx context.Context, builderID, name string) (stri
 	}
 	if len(b.parts) == 1 {
 		c.mu.Unlock()
-		return "", fmt.Errorf("%s is the card's only repository, so it stays; add the one the task needs with add_repo", p.Repo)
+		return "", fmt.Errorf("%s is the card's only repository, so it stays; add the one the task needs with add_repo first", p.Repo)
+	}
+	if cs := b.card(); cs.Deferred {
+		// Nothing was made for it: it only leaves the list.
+		b.parts = slices.DeleteFunc(b.parts, func(x *part) bool { return x == p })
+		return c.deferredChangeLocked(b, fmt.Sprintf("Removed %s from the card; nothing was made for it.", p.Repo))
 	}
 	c.pinLayoutLocked(b) // before the count of its parts changes what the layout would be
 	dir := c.sessionDir(b.row)
@@ -309,6 +322,21 @@ func (c *Core) removeCardPart(ctx context.Context, builderID, name string) (stri
 	c.notify(Change{Kind: ChangeThread, ThreadID: builderID, PrevStatus: v.Status, Status: v.Status})
 	go c.countChanges(builderID)
 	return fmt.Sprintf("Removed %s from the card: %s. The builder hears of it with its next instructions.", gone.Repo, what), nil
+}
+
+// deferredChangeLocked saves a change to the list of a deferred card's repositories, announces it,
+// and returns what the lead is told: text, and the list now. Call with c.mu held; it unlocks.
+func (c *Core) deferredChangeLocked(b *thread, text string) (string, error) {
+	b.row.UpdatedAt = now()
+	err := c.saveLocked(b)
+	v := c.viewLocked(b)
+	repos := strings.Join(b.repos(), ", ")
+	c.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	c.notify(Change{Kind: ChangeThread, ThreadID: b.row.ID, PrevStatus: v.Status, Status: v.Status})
+	return fmt.Sprintf("%s The card's repositories now: %s.", text, repos), nil
 }
 
 // shortCommit is a commit's first 12 characters, as git shows one.

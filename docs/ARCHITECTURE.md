@@ -419,12 +419,31 @@ pick them (`routeCard`), one or several, as Solo would for a thread. The folders
 task and its attachments' names against each folder's name, path, README's first paragraph and latest
 cards; else (no model, or no answer) the folders whose names the task says, or the folder of the latest
 work. A folder outside git, or without commits, works alone, so it is left out of several. Meanwhile the
-box's task shows in To do as an adding card. The briefer is told the folders were picked
-(`CardState.Picked`) and the others Solo knows, and fixes them itself with `add_repo` and `remove_repo`
-when the task is plainly about another repository; only for a folder outside git, which can't join
-others, does it ask the user (`report` with need `input`) to add the card again.
+box's task shows in To do as an adding card.
 
-A card's repositories can change after it starts: its leads add one the task turns out to need
+A guess (`routeCard`'s `guessed`: no folder named or @-mentioned, several known) is only where the
+briefer starts, so such a card is deferred (`CardState.Deferred`): `startWorker` makes no worktree or
+branch, and the card goes straight to its briefer. The user sees a bug in the client, but the cause
+may be in the API or a stored procedure in another repository, so the briefer is told (`deferredNote`)
+that nothing is made yet, that Solo's guess is only a guess, and every repository Solo knows with its
+path; it reads them where they are, as the user's own checkouts, and only reads them. It runs in a
+folder of its own, the card's `threadDir` when the card was made, kept on its `CardState.Dir` since
+the title (and with it `threadDir`) may change, and remade if Done removed it (`leadParams`); its
+additional directories are `Settings.Folders`. Until the first brief, `add_repo` and `remove_repo`
+only change the list of parts, and any repository can go, Solo's guess too, as long as one stays.
+The first `brief_builder` makes the worktrees (`leadDone` → `makeWorktrees`, which `startWorker` uses
+too): one branch for the repositories chosen, in the layout their count gives then (one: its own
+worktree, where the builder runs; several: the `threadDir`), with the layout pinned and the flag
+cleared before the brief is sent, so the builder's session only ever opens in them. A worktree that
+can't be made undoes the others and fails the card with the reason (`cardFail`); the user's reply
+goes back to the briefer, which can brief again. Restore leaves a deferred card's parts alone. A card
+whose folders the user named or @-mentioned, or whose guess is the only folder Solo knows or one that
+works in place, isn't deferred: its worktrees are made before its briefer plans, as for a thread; that
+briefer is told the folders were picked (`CardState.Picked`), fixes them with `add_repo` and
+`remove_repo` when the task is plainly about another repository, and asks the user (`report` with need
+`input`) to add the card again only for a folder outside git.
+
+Once a card's worktrees are made, its repositories can still change: its leads add one the task turns out to need
 (`add_repo`) or take off one it doesn't (`remove_repo`; `cardfolders.go`). An added repository gets a
 worktree on the card's branch, from the latest commit of its default branch, in the card's
 `threadDir`. A removed one loses its worktree, its uncommitted edits committed first, and its branch

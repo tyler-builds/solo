@@ -263,10 +263,11 @@ func (c *Core) CreateWorker(ctx context.Context, spec WorkerSpec) (ThreadView, e
 	// commits yet, which has nothing to start a worktree from.
 	inPlace := ""
 	names := append([]string{spec.Repo}, spec.Repos...)
-	picked := false // Solo picked the card's folders (routeCard), not the user
+	picked := false  // Solo picked the card's folders (routeCard), not the user
+	guessed := false // and only guessed them: the task @-mentions none, and Solo knows several
 	if spec.FromUser && strings.TrimSpace(strings.Join(names, "")) == "" {
 		var err error
-		if names, err = c.routeCard(ctx, spec.Prompt, append(slices.Clone(spec.Images), spec.Files...)); err != nil {
+		if names, guessed, err = c.routeCard(ctx, spec.Prompt, append(slices.Clone(spec.Images), spec.Files...)); err != nil {
 			return ThreadView{}, err
 		}
 		picked = true
@@ -337,10 +338,15 @@ func (c *Core) CreateWorker(ctx context.Context, spec WorkerSpec) (ThreadView, e
 		CreatedAt:    ts,
 		UpdatedAt:    ts,
 	}, fromUser: spec.FromUser}
+	// A card whose repositories Solo only guessed makes nothing until its briefer has settled them
+	// (CardState.Deferred): no branch name yet either, so nothing removes one that isn't the card's.
+	deferred := guessed && inPlace == ""
 	for _, r := range repos {
 		p := Part{Repo: r, Branch: "solo/" + slug, BaseBranch: spec.Base}
 		if r == inPlace {
 			p = Part{Repo: r, InPlace: true}
+		} else if deferred {
+			p.Branch = ""
 		}
 		t.parts = append(t.parts, &part{Part: p, changed: -1})
 	}
@@ -356,7 +362,7 @@ func (c *Core) CreateWorker(ctx context.Context, spec WorkerSpec) (ThreadView, e
 	if spec.FromUser {
 		// A card on the board: a lead briefs this worker and reviews its work (card.go). In place, its
 		// review is of the changes since a snapshot of the folder (cardSnapshot).
-		lead = c.newLeadLocked(t, spec.Prompt, images, picked)
+		lead = c.newLeadLocked(t, spec.Prompt, images, picked, deferred)
 		if err := c.saveLocked(lead); err != nil {
 			c.mu.Unlock()
 			return ThreadView{}, err
@@ -371,7 +377,16 @@ func (c *Core) CreateWorker(ctx context.Context, spec WorkerSpec) (ThreadView, e
 	c.threads[id] = t
 	c.bySession[t.row.SessionID] = t
 	v := t.view()
+	var leadDir string
+	if lead != nil {
+		leadDir = lead.card().Dir
+	}
 	c.mu.Unlock()
+	if leadDir != "" {
+		if err := os.MkdirAll(leadDir, 0o755); err != nil {
+			c.log.Warn("card: making the briefer's folder", "dir", leadDir, "err", err)
+		}
+	}
 	c.notify(Change{Kind: ChangeThread, ThreadID: id, Status: StatusQueued})
 	c.schedule()
 	if strings.TrimSpace(spec.Title) == "" && spec.FromUser {
@@ -447,6 +462,7 @@ func (c *Core) startWorker(id string) {
 	inPlace := t.inPlace()
 	cs := t.card()
 	isCard := cs != nil && cs.Lead != ""
+	deferred := isCard && cs.Deferred // its worktrees wait for its first brief (leadDone)
 	parts := make([]Part, len(t.parts))
 	for i, p := range t.parts {
 		parts[i] = p.Part
@@ -472,55 +488,14 @@ func (c *Core) startWorker(id string) {
 			}
 		}
 	}
-	if !started && !inPlace {
-		// One branch name for every repository, from the latest commit of each one's default branch (or
-		// the one Solo named), fetched now.
-		branch := c.nameBranch(ctx, row, repos)
-		var made []git.Worktree
-		undo := func() {
-			for i, wt := range made {
-				_ = git.RemoveWorktree(ctx, repos[i], wt.Path, wt.Branch, true)
-			}
-		}
-		for i := range parts {
-			base, err := git.LatestBase(ctx, repos[i], parts[i].BaseBranch)
-			if err != nil {
-				undo()
-				fail(fmt.Errorf("%s: %w", filepath.Base(repos[i]), err))
-				return
-			}
-			if base.FetchErr != nil {
-				c.addNotice(id, "warning", fmt.Sprintf("Couldn't fetch %s of %s from origin, so it starts from the last copy fetched.", base.Branch, filepath.Base(repos[i])))
-			}
-			wt, err := git.AddWorktree(ctx, repos[i], c.partWorktreePath(row, repos, i), branch, base.Ref)
-			if err != nil {
-				undo()
-				fail(fmt.Errorf("%s: %w", filepath.Base(repos[i]), err))
-				return
-			}
-			made = append(made, wt)
-			parts[i].Worktree, parts[i].Branch, parts[i].BaseBranch, parts[i].BaseCommit = wt.Path, wt.Branch, base.Branch, wt.BaseCommit
-			where := base.Ref
-			if len(repos) > 1 {
-				where += " in " + filepath.Base(repos[i])
-			}
-			c.addNotice(id, "info", fmt.Sprintf("Working on branch %s from %s.", wt.Branch, where))
-		}
-		c.mu.Lock()
-		for i, p := range t.parts[:min(len(parts), len(t.parts))] {
-			p.Part = parts[i]
-		}
-		// A card's folders can change from now on (add_repo, remove_repo): fix where its sessions
-		// run and its worktrees are.
-		c.pinLayoutLocked(t)
-		t.row.UpdatedAt = now()
-		err := c.saveLocked(t)
-		row = t.row
-		c.mu.Unlock()
-		if err != nil {
+	if !started && !inPlace && !deferred {
+		if err := c.makeWorktrees(ctx, id); err != nil {
 			fail(err)
 			return
 		}
+		c.mu.Lock()
+		row = t.row
+		c.mu.Unlock()
 	}
 	c.mu.Lock()
 	if cs := t.card(); cs != nil && cs.Lead != "" && !t.row.HasTranscript {
@@ -536,6 +511,84 @@ func (c *Core) startWorker(id string) {
 	if err := c.send(ctx, id, row.Prompt, row.PromptImages, false, from, ""); err != nil {
 		fail(err)
 	}
+}
+
+// makeWorktrees makes a worker's worktrees, one per part, on one new branch for every repository,
+// from the latest commit of each one's default branch (or the one Solo named), fetched now, and saves
+// them. The layout follows the count of parts now. A card's is then fixed (pinLayoutLocked), and a
+// deferred card's is no longer deferred. On an error nothing made is left. Call without c.mu held.
+func (c *Core) makeWorktrees(ctx context.Context, id string) error {
+	c.mu.Lock()
+	t := c.threads[id]
+	if t == nil {
+		c.mu.Unlock()
+		return fmt.Errorf("no thread %s", id)
+	}
+	row, repos := t.row, t.repos()
+	parts := make([]Part, len(t.parts))
+	for i, p := range t.parts {
+		parts[i] = p.Part
+	}
+	c.mu.Unlock()
+	if len(repos) == 0 {
+		return errors.New("a worker needs a repository")
+	}
+
+	branch := c.nameBranch(ctx, row, repos)
+	var made []git.Worktree
+	undo := func() {
+		for i, wt := range made {
+			_ = git.RemoveWorktree(ctx, repos[i], wt.Path, wt.Branch, true)
+		}
+	}
+	for i := range parts {
+		base, err := git.LatestBase(ctx, repos[i], parts[i].BaseBranch)
+		if err != nil {
+			undo()
+			return fmt.Errorf("%s: %w", filepath.Base(repos[i]), err)
+		}
+		if base.FetchErr != nil {
+			c.addNotice(id, "warning", fmt.Sprintf("Couldn't fetch %s of %s from origin, so it starts from the last copy fetched.", base.Branch, filepath.Base(repos[i])))
+		}
+		wt, err := git.AddWorktree(ctx, repos[i], c.partWorktreePath(row, repos, i), branch, base.Ref)
+		if err != nil {
+			undo()
+			return fmt.Errorf("%s: %w", filepath.Base(repos[i]), err)
+		}
+		made = append(made, wt)
+		parts[i].Worktree, parts[i].Branch, parts[i].BaseBranch, parts[i].BaseCommit = wt.Path, wt.Branch, base.Branch, wt.BaseCommit
+		where := base.Ref
+		if len(repos) > 1 {
+			where += " in " + filepath.Base(repos[i])
+		}
+		c.addNotice(id, "info", fmt.Sprintf("Working on branch %s from %s.", wt.Branch, where))
+	}
+	c.mu.Lock()
+	t = c.threads[id]
+	if t == nil || !slices.Equal(t.repos(), repos) {
+		c.mu.Unlock()
+		undo()
+		return errors.New("its repositories changed while Solo made their worktrees; try again")
+	}
+	for i, p := range t.parts {
+		p.Part = parts[i]
+	}
+	if cs := t.card(); cs != nil && cs.Deferred {
+		cs.Deferred = false
+		raw, _ := json.Marshal(cs)
+		t.row.Card = string(raw)
+	}
+	// A card's folders can change from now on (add_repo, remove_repo): fix where its sessions run and
+	// its worktrees are.
+	c.pinLayoutLocked(t)
+	t.row.UpdatedAt = now()
+	err := c.saveLocked(t)
+	c.mu.Unlock()
+	if err != nil {
+		undo()
+		return err
+	}
+	return nil
 }
 
 // openParams builds the session parameters for a thread. Call without c.mu held: the orchestrator's
@@ -1653,12 +1706,13 @@ func (c *Core) restore(ctx context.Context, threadID, notice string) error {
 	}
 	repos := partRepos(v.Parts)
 	made := make([]git.Worktree, len(v.Parts))
+	deferred := v.Card != nil && v.Card.Deferred // nothing was made yet: its first brief makes them
 	for i, p := range v.Parts {
 		if _, err := os.Stat(p.Repo); err != nil {
 			return fmt.Errorf("%s is gone: %w", p.Repo, err)
 		}
-		if p.InPlace {
-			continue // it works in the folder itself
+		if p.InPlace || deferred {
+			continue // it works in the folder itself, or has no worktree yet
 		}
 		path := p.Worktree
 		if path == "" {
@@ -1684,7 +1738,7 @@ func (c *Core) restore(ctx context.Context, threadID, notice string) error {
 	}
 	t.cardOver = false
 	for i, p := range t.parts {
-		if p.InPlace {
+		if p.InPlace || deferred || i >= len(made) {
 			continue
 		}
 		p.Worktree, p.changed = made[i].Path, -1
