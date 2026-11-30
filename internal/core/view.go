@@ -152,10 +152,19 @@ type CardState struct {
 	AskFiles []string  `json:"askFiles,omitempty"`
 	AskAt    time.Time `json:"askAt"`
 	// Picked: Solo picked the card's folders from the user's words (the board's box names none).
-	Picked   bool      `json:"picked,omitempty"`
-	Review   string    `json:"review,omitempty"` // the lead's latest review, for the user
-	Need     string    `json:"need,omitempty"`   // what the review needs from the user: BriefNeedReview, …
-	ReviewAt time.Time `json:"reviewAt"`
+	Picked bool   `json:"picked,omitempty"`
+	Review string `json:"review,omitempty"` // the lead's latest review, for the user
+	// Shots are the screenshots in the builder's latest report on what the user last asked, shown with
+	// the review. A report without any keeps those of the one before.
+	Shots    []CardShot `json:"shots,omitempty"`
+	Need     string     `json:"need,omitempty"` // what the review needs from the user: BriefNeedReview, …
+	ReviewAt time.Time  `json:"reviewAt"`
+}
+
+// CardShot is a screenshot a card's builder reported: the attachment and its caption.
+type CardShot struct {
+	Path string `json:"path"`
+	Alt  string `json:"alt,omitempty"`
 }
 
 // The two leads of a card (CardState.Role): the briefer turns the user's first words into the builder's

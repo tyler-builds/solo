@@ -32,7 +32,7 @@ var errNoFolders = errors.New("Solo doesn't know any folders yet: add the folder
 
 const routeSystem = `You route tasks on a developer's kanban board to the folders (repositories) they are about. Reply with only JSON: {"folders": ["<name>"]}.
 
-Pick the one folder the task is about. Pick more than one only when the task needs changes in each of them (an app and the API it calls, say). Use the names exactly as the list gives them. When nothing in the task points to a folder, pick the one with the most recent work.`
+Pick the one folder the task is about: the one whose code has to change. Pick more than one only when the task needs changes in each of them (an app and the API it calls, say). A folder the task names only as where something happened or was seen ("I ran a task in X and the app showed…") isn't one to change. Use the names exactly as the list gives them. When nothing in the task points to a folder, pick the one with the most recent work.`
 
 // routeCard picks the folders of a card the user wrote without naming any: never none, unless Solo
 // knows no folder at all. attachments are the card's attachments, whose names the model reads too.

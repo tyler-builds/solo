@@ -165,8 +165,16 @@ func TestWorkerLifecycleAndMerge(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(e.repo, "hello.txt")); err != nil || string(b) != "hi there\n" {
 		t.Fatalf("merged file %q %v", b, err)
 	}
-	if err := e.c.Send(ctx, v.ID, "more"); err == nil {
-		t.Fatal("a merged thread accepted a message")
+	// A message reopens it, on a new branch from main, which has the merged work.
+	if err := e.c.Send(ctx, v.ID, "more"); err != nil {
+		t.Fatal("a merged thread didn't reopen for a message:", err)
+	}
+	v = waitStatus(t, e.c, v.ID, StatusIdle)
+	if !v.HasWorktree {
+		t.Fatalf("reopened %+v", v)
+	}
+	if _, err := os.Stat(filepath.Join(v.WorktreePath, "hello.txt")); err != nil {
+		t.Fatal("the new branch doesn't start from the merged work:", err)
 	}
 }
 

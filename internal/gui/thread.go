@@ -602,14 +602,16 @@ func discardText(th core.ThreadView) string {
 }
 
 func (a *App) composerFor(ctx *ui.Context, th core.ThreadView) ui.Element {
-	if core.Finished(th.Status) {
-		return caption(ctx, "This thread is "+strings.ToLower(statusLabel(th))+".")
-	}
 	if th.Status == core.StatusQueued {
 		return caption(ctx, "This thread is starting.")
 	}
 	id := th.ID
-	return a.composer(ctx, th, "draft-"+id, "thread-"+id, "Message this thread…", func(text string, images []string) error {
+	// A message to a thread that is done reopens it (core.Send).
+	placeholder := "Message this thread…"
+	if th.IsWorker && (core.Finished(th.Status) || !th.DoneAt.IsZero()) {
+		placeholder = "Message this thread to reopen it…"
+	}
+	return a.composer(ctx, th, "draft-"+id, "thread-"+id, placeholder, func(text string, images []string) error {
 		return a.b.Send(context.Background(), id, text, images...)
 	})
 }

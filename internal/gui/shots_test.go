@@ -468,6 +468,22 @@ func TestShots(t *testing.T) {
 		{"board-card", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("c3d4e5f6-forms") }},
 		{"board-card-input", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("d9a8b7c6-flaky") }},
 		{"board-card-working", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("a1f3c9d2-oauth") }},
+		// A review written a line at a time, as reviewers do, with the builder's screenshots under it.
+		{"board-card-shots", func(a *App, f *fakeBackend) {
+			boardDemo(a, f)
+			before, after := formScreenshots(t.TempDir())
+			for i := range f.threads {
+				if th := &f.threads[i]; th.ID == "c3d4e5f6-forms" {
+					th.Card.Review = "Settings now runs on the new `Form` components.\n\n" +
+						"✓ 6 files changed; all 214 web tests pass (I ran them).\n" +
+						"✓ The email field no longer covers Save; the builder's screenshots show it.\n" +
+						"⚠ The \"Danger zone\" section still uses an inline style."
+					th.Card.Shots = []core.CardShot{{Path: before, Alt: "Settings before"}, {Path: after, Alt: "Settings after"}}
+				}
+			}
+			a.setThreads(f.Threads())
+			a.openCard("c3d4e5f6-forms")
+		}},
 		{"board-card-history", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("c3d4e5f6-forms"); a.cardTab.Set("history") }},
 		{"phone-board-card", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("c3d4e5f6-forms") }},
 		{"busy-board", boardDemo},

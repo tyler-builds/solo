@@ -344,3 +344,93 @@ func TestCardOnRepoWithNoCommits(t *testing.T) {
 		t.Fatal("Done touched the folder:", err)
 	}
 }
+
+// The screenshots in the builder's report are kept on the card, to show with the review, and the
+// reviewer is told the user sees them. The user's next ask starts without them.
+func TestCardKeepsBuilderShots(t *testing.T) {
+	e := cardEnv(t)
+	ctx := context.Background()
+	shot := filepath.Join(e.root, "after shot.png")
+	writePNG(t, shot, 40, 20)
+	// The fake builder echoes its brief, which is the ask, so its report shows the image.
+	v, err := e.c.CreateWorker(ctx, WorkerSpec{Repo: "proj", Title: "UI", FromUser: true,
+		Prompt: "Done. ![the form after](<" + filepath.ToSlash(shot) + ">)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = waitCard(t, e.c, v.ID, reviewed)
+	if len(v.Card.Shots) != 1 || v.Card.Shots[0].Alt != "the form after" ||
+		filepath.Dir(v.Card.Shots[0].Path) != filepath.Join(e.dataDir, "attachments") {
+		t.Fatalf("shots %+v", v.Card.Shots)
+	}
+	items, _ := e.c.Items(ctx, v.Card.Reviewer, 0)
+	told := false
+	for _, it := range items {
+		var d UserData
+		if it.Kind == ItemUser && it.Decode(&d) == nil && strings.Contains(d.Text, "The user sees the 1 screenshots") {
+			told = true
+		}
+	}
+	if !told {
+		t.Error("the reviewer wasn't told the user sees the screenshots")
+	}
+
+	if err := e.c.Send(ctx, v.ID, "write more.txt again"); err != nil {
+		t.Fatal(err)
+	}
+	v = waitCard(t, e.c, v.ID, func(v ThreadView) bool { return reviewed(v) && v.Card.Ask == "write more.txt again" })
+	if len(v.Card.Shots) != 0 {
+		t.Fatalf("a new ask kept the old shots %+v", v.Card.Shots)
+	}
+}
+
+// The user's message to a card that is done reopens it: discarded, it gets a new worktree, and the
+// reply goes to its lead, which briefs the builder and reviews the work again.
+func TestCardReopensOnMessage(t *testing.T) {
+	e := cardEnv(t)
+	ctx := context.Background()
+	v, err := e.c.CreateWorker(ctx, WorkerSpec{Repo: "proj", Title: "Hello", Prompt: "write hello.txt hi there", FromUser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = waitCard(t, e.c, v.ID, reviewed)
+	if err := e.c.Discard(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ = e.c.Thread(v.ID); v.Status != StatusDiscarded || v.DoneAt.IsZero() {
+		t.Fatalf("discarded card %s, done at %v", v.Status, v.DoneAt)
+	}
+	if err := e.c.Send(ctx, v.ID, "write more.txt again"); err != nil {
+		t.Fatal(err)
+	}
+	v = waitCard(t, e.c, v.ID, func(v ThreadView) bool {
+		return reviewed(v) && v.Card.Ask == "write more.txt again" && strings.Contains(v.Card.Review, "more.txt")
+	})
+	if Finished(v.Status) || !v.DoneAt.IsZero() || !v.HasWorktree {
+		t.Fatalf("reopened card %s, done at %v, worktree %v", v.Status, v.DoneAt, v.HasWorktree)
+	}
+	if _, err := os.Stat(filepath.Join(v.WorktreePath, "more.txt")); err != nil {
+		t.Fatal("the reply didn't reach the builder:", err)
+	}
+}
+
+// A thread marked done is reopened by the user's message too.
+func TestDoneThreadReopensOnMessage(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	v, err := e.c.CreateWorker(ctx, WorkerSpec{Repo: "proj", Title: "Hello", Prompt: "write hello.txt hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, e.c, v.ID, StatusIdle)
+	if err := e.c.Done(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.c.Send(ctx, v.ID, "write more.txt again"); err != nil {
+		t.Fatal(err)
+	}
+	v = waitStatus(t, e.c, v.ID, StatusIdle)
+	if !v.DoneAt.IsZero() || v.Summary != "wrote more.txt" {
+		t.Fatalf("thread %s, done at %v, summary %q", v.Status, v.DoneAt, v.Summary)
+	}
+}

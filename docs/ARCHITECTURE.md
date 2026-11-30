@@ -236,7 +236,9 @@ folder, with a `$exit` marker when its process ends, for debugging and replay te
   (`Unlanded`) asks first, and keeps its branch with its uncommitted edits committed, so nothing is
   lost; **Discard** is what deletes work. Discarding marks it done too. **Restore** recreates the
   worktree at the same path (on the branch if it survived, else a new one from the base branch's head),
-  so the Claude session resumes.
+  so the Claude session resumes. The user's message to a thread or card that is done (merged,
+  discarded or marked done) restores it the same way first (`reopenForMessage`), so its composer stays
+  open, and a card then moves to the column its work puts it in.
 - **Scratch threads** (`threads.scratch`, `core.Core.SetScratch`): a thread the user started only to
   try or test something (a benchmark, a spike) and doesn't mean to land. Solo starts one with
   `spawn_thread(..., scratch: true)` or turns the mode on or off with `set_scratch(id, on)`, only
@@ -463,7 +465,8 @@ Settings › Models › Board card prompts (`Settings.CardPrompt`; empty keeps t
 a review is ready, not when the builder stops.
 
 A card opens over the board (`cardOverlay`): what the user last asked, the lead's review or what the
-agents are doing, a reply box to the lead, and tabs for the history (the builder's transcript, or the
+agents are doing (with the screenshots of the builder's latest report on that ask, `CardState.Shots`,
+under the review), a reply box to the lead, and tabs for the history (the builder's transcript, or the
 lead's notes) and the changes. A thread that isn't a card opens beside the board, as the rail's do.
 
 ## UI (jamb)

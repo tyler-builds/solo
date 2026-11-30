@@ -60,6 +60,31 @@ func TestScan(t *testing.T) {
 	}
 }
 
+// A linked worktree of a repository the scan also finds is left out: the two share their branches. One
+// of a repository outside the searched folders stays. The searched folder is reached through a link,
+// as /home is on Fedora Atomic, while git writes the worktrees' real paths.
+func TestScanLinkedWorktrees(t *testing.T) {
+	ctx := context.Background()
+	real := t.TempDir()
+	root := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, root); err != nil {
+		t.Fatal(err)
+	}
+	alpha := newRepo(t, filepath.Join(real, "alpha"))
+	if _, err := AddWorktree(ctx, alpha, filepath.Join(real, "board", "alpha"), "feat/board", ""); err != nil {
+		t.Fatal(err)
+	}
+	outside := newRepo(t, filepath.Join(t.TempDir(), "outside"))
+	if _, err := AddWorktree(ctx, outside, filepath.Join(real, "outside-wt"), "feat/x", ""); err != nil {
+		t.Fatal(err)
+	}
+	got := Scan([]string{root}, 3, "")
+	want := []string{filepath.Join(root, "alpha"), filepath.Join(root, "outside-wt")}
+	if !slices.Equal(got, want) {
+		t.Fatalf("scan:\n got %v\nwant %v", got, want)
+	}
+}
+
 func TestWorktreeChangesMerge(t *testing.T) {
 	ctx := context.Background()
 	repo := newRepo(t, filepath.Join(t.TempDir(), "repo"))
