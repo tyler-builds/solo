@@ -93,6 +93,17 @@ func TestPRConflictsEvent(t *testing.T) {
 	if v, _ = e.c.Thread(v.ID); !v.PR.Conflicts || v.PR.Mergeable || v.CanMerge {
 		t.Fatalf("conflicting PR %+v", v.PR)
 	}
+	// The base branch moves: GitHub can't tell for a read, then still conflicts. Nothing new is said.
+	setView(t, gh, "OPEN", "UNKNOWN", "test=SUCCESS")
+	e.c.CheckPRs(ctx)
+	if v, _ = e.c.Thread(v.ID); !v.PR.Conflicts {
+		t.Fatalf("conflicts forgotten while GitHub works it out: %+v", v.PR)
+	}
+	setView(t, gh, "OPEN", "DIRTY", "test=SUCCESS")
+	e.c.CheckPRs(ctx)
+	if n, m := count(PRConflicts), notices(v.ID, "has merge conflicts"); n != 1 || m != 1 {
+		t.Fatalf("after DIRTY, UNKNOWN, DIRTY: %d conflicts events and %d notices, want 1 each", n, m)
+	}
 
 	// The fix lands and the forge reads it clean: back to the normal flow.
 	setView(t, gh, "OPEN", "CLEAN", "test=SUCCESS")

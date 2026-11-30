@@ -182,7 +182,11 @@ func (a *App) repoChips(ctx *ui.Context, th core.ThreadView) []ui.Element {
 			case pr.State == forge.StateClosed:
 				c, tip = t.TextSubtle, "Closed"
 			case pr.Conflicts:
-				c, tip = t.Danger, "Merge conflicts with "+p.BaseBranch
+				base := "its base branch" // without one, or when the pull request is its base branch's
+				if p.BaseBranch != "" && pr.Head != p.BaseBranch {
+					base = p.BaseBranch
+				}
+				c, tip = t.Danger, "Merge conflicts with "+base
 			case pr.Checks == forge.ChecksFailing:
 				c, tip = t.Danger, "Checks failed: "+strings.Join(checkNamesOf(pr.Failed), ", ")
 			case pr.Mergeable:

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -81,4 +82,43 @@ func TestViewConflicts(t *testing.T) {
 			}
 		}
 	})
+}
+
+// While the forge is still working out whether a pull request can merge, the conflicts stay as last
+// read; once it says, they follow what it says.
+func TestViewKeepsConflictsWhileUnknown(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		kind           Kind
+		answer         string // the answer's JSON, with %s for the merge status
+		unknown, clean string
+		url            string
+	}{
+		{GitHub, `{"number":7,"url":"https://github.com/acme/proj/pull/7","state":"OPEN","isDraft":false,"autoMergeRequest":null,"mergeStateStatus":"%s","reviewDecision":"","statusCheckRollup":[]}`,
+			"UNKNOWN", "CLEAN", "https://github.com/acme/proj/pull/7"},
+		{GitLab, `{"iid":7,"web_url":"https://gitlab.com/acme/proj/-/merge_requests/7","state":"opened","draft":false,"detailed_merge_status":"%s"}`,
+			"checking", "mergeable", "https://gitlab.com/acme/proj/-/merge_requests/7"},
+	} {
+		c, answer := fakeCLI(t, tc.kind)
+		for _, step := range []struct {
+			before bool
+			status string
+			want   bool
+		}{
+			{true, tc.unknown, true},
+			{true, tc.clean, false},
+			{false, tc.unknown, false},
+		} {
+			if err := os.WriteFile(answer, []byte(strings.Replace(tc.answer, "%s", step.status, 1)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			pr, err := c.View(ctx, t.TempDir(), PR{Kind: tc.kind, URL: tc.url, Number: 7, Conflicts: step.before})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pr.Conflicts != step.want {
+				t.Errorf("%s: conflicts %t read as %s: %t, want %t", tc.kind, step.before, step.status, pr.Conflicts, step.want)
+			}
+		}
+	}
 }

@@ -931,6 +931,8 @@ func (c *Core) applyPR(id, repo string, pr forge.PR, event string) {
 			if pr.Checks == forge.ChecksFailing && old.Checks != forge.ChecksFailing {
 				c.addNotice(id, "error", "Checks failed on "+noun+": "+checkNames(pr.Failed)+".")
 				c.proposalChecks(id, PRChecksFailed)
+			} else if pr.Checks == forge.ChecksPassing && old.Checks != forge.ChecksPassing {
+				c.proposalChecks(id, PRChecksPassed) // the next read sees no change to clear the card's failed checks
 			}
 		case pr.Checks == forge.ChecksFailing && old.Checks != forge.ChecksFailing:
 			event = PRChecksFailed

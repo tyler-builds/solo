@@ -395,6 +395,10 @@ func (c *Client) View(ctx context.Context, dir string, pr PR) (PR, error) {
 	default: // none reported yet: none run, or GitHub hasn't queued them yet
 		pr.Checks = ChecksWaiting
 	}
+	// GitHub answers UNKNOWN on the first read after either branch moves, while it works mergeability
+	// out again; until it knows, the conflicts stay as last read, so a conflict isn't cleared and then
+	// announced anew on every push to the base branch.
+	conflicts := pr.Conflicts
 	pr.Mergeable, pr.Blocked, pr.Conflicts = false, "", false
 	switch v.MergeStateStatus {
 	case "CLEAN", "HAS_HOOKS", "UNSTABLE":
@@ -418,6 +422,7 @@ func (c *Client) View(ctx context.Context, dir string, pr PR) (PR, error) {
 		}
 	default:
 		pr.Blocked = "GitHub is still working out whether it can merge"
+		pr.Conflicts = conflicts
 	}
 	return pr, nil
 }
@@ -509,7 +514,13 @@ func (c *Client) viewGitLab(ctx context.Context, dir string, pr PR) (PR, error) 
 		}
 	}
 	pr.Mergeable = v.DetailedMergeStatus == "mergeable"
-	pr.Conflicts = v.DetailedMergeStatus == "conflict"
+	switch v.DetailedMergeStatus {
+	case "checking", "unchecked", "preparing", "":
+		// GitLab is still working out whether it can merge: the conflicts stay as last read, as GitHub's
+		// UNKNOWN does in View.
+	default:
+		pr.Conflicts = v.DetailedMergeStatus == "conflict"
+	}
 	pr.Blocked = map[string]string{
 		"ci_must_pass": "waiting for the pipeline", "ci_still_running": "waiting for the pipeline",
 		"not_approved": "waiting for approval", "conflict": "has conflicts", "need_rebase": "needs a rebase",
