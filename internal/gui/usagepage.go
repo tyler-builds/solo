@@ -151,7 +151,8 @@ func usageSection(ctx *ui.Context, title, about string, trailing ui.Element, con
 	return ui.Div().Column().Gap(space3).Child(row).Children(content...)
 }
 
-// usageLimits is each limit Claude reported, a card apiece: how much is used, a bar, and when it resets.
+// usageLimits is each limit Claude reported, a card apiece: how much is used, a bar, how that compares
+// with an even pace to the reset and how much is left, and when it resets.
 func (a *App) usageLimits(ctx *ui.Context, now time.Time) ui.Element {
 	t := ctx.Theme()
 	grid := ui.Div().Row().Wrap().Gap(space3)
@@ -163,7 +164,6 @@ func (a *App) usageLimits(ctx *ui.Context, now time.Time) ui.Element {
 		}
 		n++
 		_, full := limitName(e.RateLimitType)
-		c := usageColor(t, e, used)
 		top := ui.Div().Row().Align(ui.Center).Gap(space2).
 			Child(ui.Text(full).FontSize(12).Medium().TextColor(t.TextMuted).Truncate().Grow(1).MinWidth(ui.Px(0)))
 		switch {
@@ -177,8 +177,11 @@ func (a *App) usageLimits(ctx *ui.Context, now time.Time) ui.Element {
 			Key("usage-card-" + e.RateLimitType).
 			Child(top).
 			Child(ui.Text(fmt.Sprintf("%d%% used", percent(used))).FontSize(20).Semibold().TextColor(t.Text).NoWrap()).
-			Child(ui.ProgressBar(used).Label(full).Color(c).HideValue().Width(ui.Full).
-				Styles(ui.ProgressBarStyle{Track: ui.Style{Height: ui.Px(4), Radius: 2}, Fill: ui.Style{Radius: 2}}))
+			Child(usageBar(t, e, used, now, 4, 2, "usage-card-pace-"+e.RateLimitType).Width(ui.Full))
+		if p, ok := pace(e, now); ok {
+			card = card.Child(ui.Text(fmt.Sprintf("Pace %d%% · %s · %d%% left", percent(p), paceGap(used, p),
+				max(100-percent(used), 0))).FontSize(11).TextColor(t.TextMuted).NoWrap().Truncate())
+		}
 		if r := resetLine(e.ResetsAt, now); r != "" {
 			card = card.Child(ui.Text(r).FontSize(11).TextColor(t.TextMuted).NoWrap().Truncate())
 		}

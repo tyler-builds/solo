@@ -932,7 +932,7 @@ func (a *App) boardUsage(ctx *ui.Context) ui.Element {
 			continue
 		}
 		n++
-		short, full := limitName(e.RateLimitType)
+		short, _ := limitName(e.RateLimitType)
 		if short != "7d" {
 			short = strings.TrimPrefix(short, "7d ") // "Opus": the weekly one, by the 7d beside it
 		}
@@ -946,9 +946,7 @@ func (a *App) boardUsage(ctx *ui.Context) ui.Element {
 			Child(ui.Div().Row().Align(ui.Center).Gap(space1).
 				Child(ui.Text(short).FontSize(11).TextColor(t.TextSubtle).NoWrap().Truncate().Grow(1).MinWidth(ui.Px(0))).
 				Child(ui.Text(fmt.Sprintf("%d%%", percent(used))).FontSize(11).Medium().TextColor(pctColor).NoWrap())).
-			Child(ui.Div().Width(ui.Full).MinWidth(ui.Px(0)).Child(ui.ProgressBar(used).Label(full).Color(c).HideValue().
-				Width(ui.Full).MinWidth(ui.Px(0)).
-				Styles(ui.ProgressBarStyle{Track: ui.Style{Height: ui.Px(3), Radius: 1.5}, Fill: ui.Style{Radius: 1.5}}))))
+			Child(usageBar(t, e, used, now, 3, 1.5, "board-usage-pace-"+e.RateLimitType).Width(ui.Full)))
 	}
 	foot := ui.Div().Column().Shrink(0).PaddingX(space1).PaddingBottom(space1).Key("board-usage")
 	box := ui.Div().Column().PaddingX(space2).PaddingY(space2).Radius(radiusM)

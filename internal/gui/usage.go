@@ -86,7 +86,8 @@ func resetLine(resetsAt float64, now time.Time) string {
 	return "Resets " + at.Format("Mon Jan 2, 3:04 PM")
 }
 
-// usageTip is a limit's tooltip: its full name, how much is used, its state and when it resets.
+// usageTip is a limit's tooltip: its full name, how much is used, its state, how that compares with an
+// even pace to the reset, and when it resets.
 func usageTip(e agent.Event, used float64, known bool, now time.Time) string {
 	_, full := limitName(e.RateLimitType)
 	parts := []string{full}
@@ -99,6 +100,9 @@ func usageTip(e agent.Event, used float64, known bool, now time.Time) string {
 	case nearLimit(e, used, known):
 		parts = append(parts, "Near the limit")
 	}
+	if p, ok := pace(e, now); ok && known {
+		parts = append(parts, fmt.Sprintf("Pace: %d%% by now · %s", percent(p), paceGap(used, p)))
+	}
 	if r := resetLine(e.ResetsAt, now); r != "" {
 		parts = append(parts, r)
 	}
@@ -106,6 +110,74 @@ func usageTip(e agent.Event, used float64, known bool, now time.Time) string {
 }
 
 func percent(used float64) int { return int(used*100 + 0.5) }
+
+// limitWindows is how long each kind of usage limit's window runs, from its start to its reset. A kind
+// not here has no fixed window, so no pace.
+var limitWindows = map[string]time.Duration{
+	"five_hour":                  5 * time.Hour,
+	"seven_day":                  7 * 24 * time.Hour,
+	"seven_day_opus":             7 * 24 * time.Hour,
+	"seven_day_sonnet":           7 * 24 * time.Hour,
+	"seven_day_overage_included": 7 * 24 * time.Hour,
+}
+
+// pace is the share of a limit's window that has passed by now: how much of the limit an even pace to
+// the reset would have used. False when it isn't known: a kind with no fixed window, no reset time, a
+// reset already past, or one further off than a whole window.
+func pace(e agent.Event, now time.Time) (float64, bool) {
+	window, ok := limitWindows[e.RateLimitType]
+	if !ok || e.ResetsAt <= 0 {
+		return 0, false
+	}
+	left := time.Unix(0, int64(e.ResetsAt*1e9)).Sub(now)
+	if left <= 0 || left > window {
+		return 0, false
+	}
+	return min(max(1-float64(left)/float64(window), 0), 1), true
+}
+
+// paceGap compares how much of a limit is used with its pace: "on pace" within 2 points of it, else how
+// far under or ahead of it, "8% under" or "12% ahead".
+func paceGap(used, p float64) string {
+	d := percent(used) - percent(p)
+	switch {
+	case d > 2:
+		return fmt.Sprintf("%d%% ahead", d)
+	case d < -2:
+		return fmt.Sprintf("%d%% under", -d)
+	}
+	return "on pace"
+}
+
+// paceTick is the width of the mark on a usage bar at its pace.
+const paceTick = 2
+
+// usageBar is a limit's bar, colored as usageColor says, height px high with ends rounded by radius. When
+// its pace is known, a tick marks the pace on it: a fill that runs past the tick is ahead of an even pace
+// to the reset, one that stops short of it has room to spare. The tick, keyed tickKey, is muted text in a
+// halo of the page's color, so it shows over the empty track and over a fill of any color, the accent
+// (which is near the text color) included; it stands a pixel proud of the bar at each end. It lies over
+// the bar only to be seen: it is hidden from assistive technology and has no handlers, so a click or
+// hover on it is the row's.
+func usageBar(t *ui.Theme, e agent.Event, used float64, now time.Time, height, radius float32, tickKey string) *ui.DivElement {
+	_, full := limitName(e.RateLimitType)
+	bar := ui.ProgressBar(used).Label(full).Color(usageColor(t, e, used)).HideValue().Width(ui.Full).MinWidth(ui.Px(0)).
+		Styles(ui.ProgressBarStyle{Track: ui.Style{Height: ui.Px(height), Radius: radius}, Fill: ui.Style{Radius: radius}})
+	wrap := ui.Div().Column().MinWidth(ui.Px(0)).Child(bar)
+	p, ok := pace(e, now)
+	if !ok {
+		return wrap
+	}
+	const halo = 1
+	w := float32(paceTick + 2*halo)
+	// The tick's left edge runs from the bar's left end to its width short of the right end, so the
+	// tick stays on the bar at either extreme.
+	return wrap.Child(ui.Div().Absolute().Top(0).Bottom(0).Left(0).Right(w).Row().Align(ui.Center).AccessHidden().
+		Child(ui.Div().Width(ui.Percent(float32(p * 100))).Shrink(0)).
+		Child(ui.Div().Width(ui.Px(w)).Height(ui.Px(height + 2)).Shrink(0).PaddingX(halo).Radius(1).
+			Background(t.Background).Key(tickKey).
+			Child(ui.Div().Width(ui.Px(paceTick)).Height(ui.Full).Background(t.TextMuted))))
+}
 
 // usagePanel shows Claude's usage limits at the foot of the rail: a row per limit with its short label,
 // a thin bar and the percent used. A compact window's drawer is short of height, so there the limits
@@ -128,7 +200,7 @@ func (a *App) usagePanel(ctx *ui.Context) ui.Element {
 			continue
 		}
 		rows++
-		short, full := limitName(e.RateLimitType)
+		short, _ := limitName(e.RateLimitType)
 		c := usageColor(t, e, used)
 		pctColor := t.TextMuted
 		if c != t.Accent {
@@ -138,8 +210,7 @@ func (a *App) usagePanel(ctx *ui.Context) ui.Element {
 			Key("usage-" + e.RateLimitType).Tooltip(usageTip(e, used, true, now)).
 			Child(ui.Text(short).FontSize(11).Medium().TextColor(t.TextMuted).NoWrap().Truncate().
 				Width(ui.Px(52)).Shrink(0)).
-			Child(ui.ProgressBar(used).Label(full).Color(c).HideValue().Grow(1).MinWidth(ui.Px(0)).
-				Styles(ui.ProgressBarStyle{Track: ui.Style{Height: ui.Px(4), Radius: 2}, Fill: ui.Style{Radius: 2}})).
+			Child(usageBar(t, e, used, now, 4, 2, "usage-pace-"+e.RateLimitType).Grow(1)).
 			Child(ui.Text(fmt.Sprintf("%d%%", percent(used))).FontSize(11).TextColor(pctColor).NoWrap().
 				Width(ui.Px(32)).Shrink(0).Align(ui.End)))
 	}
@@ -189,7 +260,7 @@ func (a *App) miniUsage(ctx *ui.Context, limits []agent.Event, now time.Time) *u
 			continue
 		}
 		rows++
-		short, full := limitName(e.RateLimitType)
+		short, _ := limitName(e.RateLimitType)
 		c := usageColor(t, e, used)
 		pctColor := t.TextMuted
 		if c != t.Accent {
@@ -198,8 +269,7 @@ func (a *App) miniUsage(ctx *ui.Context, limits []agent.Event, now time.Time) *u
 		line = line.Child(ui.Div().Row().Align(ui.Center).Gap(3).Height(ui.Px(14)).Shrink(0).
 			Key("usage-" + e.RateLimitType).Tooltip(usageTip(e, used, true, now)).
 			Child(ui.Text(short).FontSize(11).Medium().TextColor(t.TextMuted).NoWrap()).
-			Child(ui.Div().Width(ui.Px(24)).Shrink(0).Child(ui.ProgressBar(used).Label(full).Color(c).HideValue().
-				Width(ui.Full).MinWidth(ui.Px(0)).Styles(ui.ProgressBarStyle{Track: ui.Style{Height: ui.Px(3), Radius: 1.5}, Fill: ui.Style{Radius: 1.5}}))).
+			Child(usageBar(t, e, used, now, 3, 1.5, "usage-pace-"+e.RateLimitType).Width(ui.Px(24)).Shrink(0)).
 			Child(ui.Text(fmt.Sprintf("%d%%", percent(used))).FontSize(11).TextColor(pctColor).NoWrap()))
 	}
 	if rows == 0 {

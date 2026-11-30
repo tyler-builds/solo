@@ -394,6 +394,9 @@ func TestBoardTodosAndUsage(t *testing.T) {
 	if !u.Has("board-todos") || !u.Has("todo-t4") || !u.Has("board-usage") || !u.Has("usage-five_hour") {
 		t.Fatal("no todos or usage in To do")
 	}
+	if !u.Has("board-usage-pace-five_hour") || !u.Has("board-usage-pace-seven_day") {
+		t.Error("no pace ticks on the board's usage bars")
+	}
 	if u.Has("todo-start-t4") {
 		t.Error("Start shows without the pointer on the todo")
 	}

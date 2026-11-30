@@ -36,6 +36,91 @@ func TestUsageBars(t *testing.T) {
 	if u.Has("usage-notice") {
 		t.Error("a notice beside the bars")
 	}
+	for _, k := range []string{"usage-pace-five_hour", "usage-pace-seven_day", "usage-pace-seven_day_opus"} {
+		if !u.Has(k) {
+			t.Errorf("no pace tick %s", k)
+		}
+	}
+}
+
+// The pace tick lies over its row only to be seen: a click on it is the row's, which opens the Usage
+// page.
+func TestUsagePaceTickClicksThrough(t *testing.T) {
+	f := demoBackend()
+	f.rate = demoLimits()
+	a, u := newUI(t, f)
+	u.Click("usage-pace-seven_day")
+	u.Settle()
+	if !a.usageOpen.Peek() {
+		t.Error("a click on the pace tick doesn't open the Usage page")
+	}
+	if !u.Has("usage-card-pace-seven_day") {
+		t.Error("no pace tick on the weekly card")
+	}
+}
+
+// A limit with no reset time has no pace, so its bar has no tick; nor has extra usage, which has no
+// window.
+func TestUsageNoPaceTick(t *testing.T) {
+	f := demoBackend()
+	week := float64(time.Now().Add(4 * 24 * time.Hour).Unix())
+	f.rate = []agent.Event{
+		{Kind: agent.EventRateLimit, RateLimitType: "five_hour", Status: "allowed", Utilization: fraction(0.3)},
+		{Kind: agent.EventRateLimit, RateLimitType: "overage", Status: "allowed", Utilization: fraction(0.1), ResetsAt: week},
+	}
+	_, u := newUI(t, f)
+	if !u.Has("usage-five_hour") || !u.Has("usage-overage") {
+		t.Fatal("no bars")
+	}
+	if u.Has("usage-pace-five_hour") || u.Has("usage-pace-overage") {
+		t.Error("a pace tick with no pace known")
+	}
+}
+
+func TestPace(t *testing.T) {
+	now := time.Date(2026, 11, 11, 13, 0, 0, 0, time.Local)
+	at := func(d time.Duration) float64 { return float64(now.Add(d).Unix()) }
+	cases := []struct {
+		name     string
+		kind     string
+		resetsAt float64
+		want     float64
+		ok       bool
+	}{
+		{"5h at the half", "five_hour", at(150 * time.Minute), 0.5, true},
+		{"5h just started", "five_hour", at(5 * time.Hour), 0, true},
+		{"weekly, 4 days left", "seven_day", at(4 * 24 * time.Hour), 3.0 / 7, true},
+		{"weekly Opus, a day left", "seven_day_opus", at(24 * time.Hour), 6.0 / 7, true},
+		{"weekly Sonnet", "seven_day_sonnet", at(84 * time.Hour), 0.5, true},
+		{"weekly extra", "seven_day_overage_included", at(84 * time.Hour), 0.5, true},
+		{"extra usage", "overage", at(time.Hour), 0, false},
+		{"no kind", "", at(time.Hour), 0, false},
+		{"unknown kind", "monthly", at(time.Hour), 0, false},
+		{"no reset", "five_hour", 0, 0, false},
+		{"reset past", "five_hour", at(-time.Minute), 0, false},
+		{"reset now", "seven_day", at(0), 0, false},
+		{"reset beyond a window", "five_hour", at(6 * time.Hour), 0, false},
+	}
+	for _, c := range cases {
+		got, ok := pace(agent.Event{RateLimitType: c.kind, ResetsAt: c.resetsAt}, now)
+		if ok != c.ok || (ok && (got < c.want-1e-6 || got > c.want+1e-6)) {
+			t.Errorf("%s: pace = %v, %v; want %v, %v", c.name, got, ok, c.want, c.ok)
+		}
+	}
+	for _, c := range []struct {
+		used, pace float64
+		want       string
+	}{
+		{0.18, 0.43, "25% under"},
+		{0.84, 0.55, "29% ahead"},
+		{0.45, 0.43, "on pace"},
+		{0.41, 0.43, "on pace"},
+		{0.40, 0.43, "3% under"},
+	} {
+		if got := paceGap(c.used, c.pace); got != c.want {
+			t.Errorf("paceGap(%v, %v) = %q, want %q", c.used, c.pace, got, c.want)
+		}
+	}
 }
 
 // With no utilization known, a warning still shows, as a notice in the same spot.
@@ -66,8 +151,13 @@ func TestUsageTip(t *testing.T) {
 	e := agent.Event{RateLimitType: "seven_day_opus", Status: "allowed_warning",
 		ResetsAt: float64(now.Add(90 * time.Minute).Unix())}
 	got := usageTip(e, 0.72, true, now)
-	want := "Weekly Opus limit: 72% used\nNear the limit\nResets at 2:30 PM (in 1h 30m)"
+	// An hour and a half before a weekly reset, 99% of the window has passed: 72% used is under pace.
+	want := "Weekly Opus limit: 72% used\nNear the limit\nPace: 99% by now · 27% under\nResets at 2:30 PM (in 1h 30m)"
 	if got != want {
+		t.Errorf("usageTip = %q, want %q", got, want)
+	}
+	ahead := agent.Event{RateLimitType: "five_hour", Status: "allowed", ResetsAt: float64(now.Add(4 * time.Hour).Unix())}
+	if got, want := usageTip(ahead, 0.5, true, now), "5-hour limit: 50% used\nPace: 20% by now · 30% ahead\nResets at 5:00 PM (in 4h 0m)"; got != want {
 		t.Errorf("usageTip = %q, want %q", got, want)
 	}
 	if r := resetLine(float64(now.Add(3*24*time.Hour).Unix()), now); !strings.HasPrefix(r, "Resets Sat Nov 14") {
