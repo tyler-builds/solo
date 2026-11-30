@@ -465,6 +465,12 @@ func TestShots(t *testing.T) {
 		}},
 		{"board-thread", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openThread("a1f3c9d2-oauth", "conversation") }},
 		{"board-narrow", boardDemo},
+		// Two cards collapsed to one line, and enough at work that the Working column scrolls.
+		{"board-collapsed", func(a *App, f *fakeBackend) {
+			manyWorking(f)
+			f.settings.BoardCollapsed = []string{"a1f3c9d2-oauth", "d9a8b7c6-flaky"}
+			boardDemo(a, f)
+		}},
 		// Solo's chat in the thread panel's place beside the board.
 		{"board-solo", func(a *App, f *fakeBackend) { boardDemo(a, f); a.setBoardSolo(true) }},
 		{"board-solo-narrow", func(a *App, f *fakeBackend) { boardDemo(a, f); a.setBoardSolo(true) }},
