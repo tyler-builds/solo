@@ -398,15 +398,27 @@ at the turn's end; two run at once at most, the rest waiting their turn, and a f
 two minutes. A card's builder gets no turn-end brief: its card shows the lead's review instead. It is saved with the thread (`threads.brief`). A card added without a title
 is named by the same model.
 
-## Board (`gui/board.go`, `gui/cardview.go`, `core/card.go`)
+## Board (`gui/board.go`, `gui/cardview.go`, `core/card.go`, `core/route.go`)
 
 Settings › `board` (the title bar's switch) shows the workers as cards in place of the rail and Solo's
-chat: To do (the new-task box, which takes pasted or dropped images and files, and cards starting),
+chat: To do (the new-task box, a quiet line until it is used, which takes the task as the user would
+tell Solo, with pasted or dropped images and files; then cards starting; and at its foot, since there
+is no rail, the todos Solo keeps, each of which Start adds as a card linked to it, and the usage limits),
 Working, Your turn (the chip says why: needs input, blocked, ready to merge, answered, failed checks),
 Landing (merging, resolving conflicts, a pull request waiting on checks or auto-merge) and Done
 (finished in the last three days, less what the user cleared: the whole column, `Settings.BoardClearedAt`,
 or a card at a time, `BoardClearedCards`; History keeps them all). The column comes from the thread's state, so the agents move the
 cards.
+
+The user doesn't pick a card's folders: `CreateWorker` with `FromUser` and no repository has Solo
+pick them (`routeCard`), one or several, as Solo would for a thread. The folders the task @-mentions
+(the box's @ button types one in) go first; else the small model (`Settings.SummaryModel`) reads the
+task and its attachments' names against each folder's name, path, README's first paragraph and latest
+cards; else (no model, or no answer) the folders whose names the task says, or the folder of the latest
+work. A folder outside git, or without commits, works alone, so it is left out of several. Meanwhile the
+box's task shows in To do as an adding card. The briefer is told the folders were picked
+(`CardState.Picked`) and the others Solo knows, and asks the user (`report` with need `input`) when
+the task is plainly about another, since a card can't move.
 
 A card the user adds (`api.Backend.CreateWorker` with `FromUser`, over remote access too; its
 attachments must be ones already saved) is a builder, a worker on the threads' model, and two leads

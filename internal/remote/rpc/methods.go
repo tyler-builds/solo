@@ -267,7 +267,7 @@ func init() {
 		}},
 		"createWorker": {write: true, run: func(ctx context.Context, c *conn, p json.RawMessage, _ []byte) (any, []byte, string, error) {
 			a, err := decode[createParams](p)
-			if err == nil {
+			if err == nil && a.Repo != "" { // none: Solo picks the folders from the task
 				err = checkPath("repository", a.Repo)
 			}
 			if err != nil {

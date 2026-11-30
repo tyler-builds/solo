@@ -4,7 +4,8 @@ package gui
 // (Settings.Board). A card is a thread, and where it stands decides its column, so the agents move the
 // cards, not the user:
 //
-//   - To do: the new-task box, and threads starting (a card added here starts at once)
+//   - To do: the new-task box, and threads starting (a card added here starts at once, in the folders
+//     Solo reads it to be about)
 //   - Working: a turn, or its background work, is running
 //   - Your turn: it waits on the user: a question, a review, a failure, or an answer to read
 //   - Landing: the user pressed Merge or Open PR, and it is on its way in (checks, auto-merge, conflicts)
@@ -241,6 +242,9 @@ func (a *App) boardColumnView(ctx *ui.Context, key, title, empty string, list []
 	cards := ui.Div().Column().Gap(space2).PaddingBottom(space2)
 	if key == colTodo {
 		cards = cards.Child(ui.Component(a.newTaskBox))
+		for _, c := range a.adding.Get() {
+			cards = cards.Child(a.addingCardView(ctx, c))
+		}
 	}
 	for _, th := range list {
 		if key == colDone {
@@ -249,17 +253,27 @@ func (a *App) boardColumnView(ctx *ui.Context, key, title, empty string, list []
 		}
 		cards = cards.Child(a.boardCard(ctx, th, key))
 	}
-	if len(list) == 0 && empty != "" {
+	if len(list) == 0 && empty != "" && (key != colTodo || len(a.adding.Get()) == 0) {
 		cards = cards.Child(ui.Div().PaddingX(space2).PaddingY(space3).Child(caption(ctx, empty)))
 	}
 	col := ui.Div().Column().Key("board-col-" + key).Label(title)
 	if compact {
-		return col.Child(head).Child(cards)
+		col = col.Child(head).Child(cards)
+		if key == colTodo {
+			col = col.Child(ui.Component(a.todoTray))
+		}
+		return col
 	}
-	return col.Grow(1).Basis(ui.Px(0)).MinWidth(ui.Px(boardColMin)).Height(ui.Full).
+	col = col.Grow(1).Basis(ui.Px(0)).MinWidth(ui.Px(boardColMin)).Height(ui.Full).
 		Radius(radiusL).Background(t.Panel).PaddingX(space1).
 		Child(head).
 		Child(ui.Div().Column().Grow(1).MinHeight(ui.Px(0)).ScrollY().PaddingX(space1).Child(cards))
+	if key == colTodo {
+		// What is secondary sits at the foot of To do: the todos Solo keeps from the user's chats, which
+		// start as cards, and the usage limits.
+		col = col.Child(ui.Component(a.todoTray)).Child(ui.Component(a.boardUsage))
+	}
+	return col
 }
 
 // clearedFromBoard reports whether a finished thread's card was cleared from the Done column, with the
@@ -523,54 +537,56 @@ func (a *App) doneCard(ctx *ui.Context, th core.ThreadView) ui.Element {
 	return row
 }
 
-// newTaskBox is the box at the top of To do that adds a card: a repository, what to do, and any images
-// or files. The card starts at once.
+// addingCard is a task the user added to the board that Solo is still placing: picking its folders
+// takes a moment, and it shows at the top of To do meanwhile.
+type addingCard struct {
+	n    int
+	text string
+	atts []attachment
+	todo string // the todo it starts, if any
+}
+
+// newTaskBox is the box at the top of To do that adds a card: what to do, as the user would tell Solo,
+// and any images or files. Solo picks the folders it works in from what it says (an "@folder" names
+// one), and the card starts at once. Until the user writes in it, it is a quiet line.
 func (a *App) newTaskBox(ctx *ui.Context) ui.Element {
 	t := ctx.Theme()
-	draft := ui.Local(ctx, "board-draft", "")
-	atts := ui.Local(ctx, "board-attachments", []attachment(nil))
-	repo := ui.Local(ctx, "board-repo", "")
-	focus := a.composerFocus("board")
+	draft, atts := a.boardDraft, a.boardAtts
+	focus, within := a.composerFocus("board"), a.composerFocus("board-box")
 	attach := attacher{a: a, atts: atts, focus: func() { focus.Focus() }}
-
-	var options []ui.Option[string]
-	for _, r := range append(slices.Clone(a.repos.Get()), a.plain.Get()...) {
-		options = append(options, ui.Option[string]{Value: r, Label: filepath.Base(r)})
-	}
-	if repo.Peek() == "" && len(options) > 0 {
-		repo.Set(options[0].Value)
-	}
+	folders := append(slices.Clone(a.repos.Get()), a.plain.Get()...)
+	// Once a task is added the box goes back to its line, though the focus may still be in it, until
+	// the user clicks it again or writes another.
+	done := ui.Local(ctx, "board-added", false)
 
 	submit := func() {
-		text, list, r := strings.TrimSpace(draft.Peek()), atts.Peek(), repo.Peek()
+		text, list := strings.TrimSpace(draft.Peek()), atts.Peek()
 		if text == "" {
 			return
 		}
-		if r == "" {
-			a.notify(ui.ToastInfo, "Pick a repository", "Add the folders that hold your repositories in Settings.")
+		if len(folders) == 0 {
+			a.notify(ui.ToastInfo, "No folders yet", "Add the folders that hold your repositories in Settings, and Solo puts each task in the right one.")
 			return
 		}
 		if attachmentsBusy(list) {
 			a.notify(ui.ToastInfo, "Files are still attaching", "Add the task once they have arrived, or remove the ones that didn't attach.")
 			return
 		}
-		spec := core.WorkerSpec{Repo: r, Prompt: text, FromUser: true}
-		for _, ref := range attachmentRefs(list) {
-			if core.IsFileAttachment(ref) {
-				spec.Files = append(spec.Files, ref)
-			} else {
-				spec.Images = append(spec.Images, ref)
-			}
-		}
+		a.addTask(text, list)
 		draft.Set("")
 		atts.Set(nil)
-		a.run("Adding the task", func(ctx context.Context) error {
-			_, err := a.b.CreateWorker(ctx, spec)
-			return err
-		})
+		done.Set(true)
+		focus.Blur()
 	}
 
-	area := ui.TextArea(draft).Placeholder("Add a task…").Label("New task").MinRows(2).Borderless().
+	text := draft.Get()
+	list := atts.Get()
+	open := (within.FocusWithin() && !done.Get()) || strings.TrimSpace(text) != "" || len(list) > 0
+	placeholder := "Add a task"
+	if open {
+		placeholder = "What should change, or what's wrong?"
+	}
+	area := ui.TextArea(draft).Placeholder(placeholder).Label("New task").MinRows(1).Borderless().
 		MaxHeight(ui.Px(200)).Width(ui.Full).Key("board-draft-area").FocusHandle(focus).
 		OnPasteImage(func(img image.Image) {
 			attach.add("Pasted image", -1, true, false, func(context.Context, func(int64)) (string, bool, error) {
@@ -579,52 +595,305 @@ func (a *App) newTaskBox(ctx *ui.Context) ui.Element {
 			})
 		}).
 		OnKeyDown(func(e *ui.KeyEvent) {
-			if e.Key == input.KeyEnter && e.Mods&input.ModShift == 0 && !a.Touch {
+			switch {
+			case e.Key == input.KeyEnter && e.Mods&input.ModShift == 0 && !a.Touch:
 				e.StopPropagation()
 				submit()
+			case e.Key == input.KeyEscape && strings.TrimSpace(draft.Peek()) == "" && len(atts.Peek()) == 0:
+				e.StopPropagation()
+				focus.Blur()
 			}
 		})
-	empty := strings.TrimSpace(draft.Get()) == ""
-	addBtn := ui.Button("Add").Icon(icons.Plus).Small().Primary().Disabled(empty).Key("board-add").
-		Tooltip("Add the task (Enter) · Shift+Enter for a new line · it starts right away").OnClick(submit)
-	attachBtn := ui.IconButton(icons.Paperclip).Ghost().Small().Key("board-attach").Label("Attach files").
-		Tooltip("Attach files · you can also paste or drop images").
-		OnClick(func() {
-			ctx.Window().OpenFiles(dialog.FileOptions{Title: "Attach files", Multiple: true}, func(r dialog.FileResult) {
-				if r.Err != nil {
-					a.notify(ui.ToastError, "Couldn't open the file picker", r.Err.Error())
-				} else if !r.Canceled {
-					files := r.Files
-					if len(files) == 0 {
-						for _, p := range r.Paths {
-							files = append(files, dialog.File{Name: filepath.Base(p), Path: p})
-						}
-					}
-					attach.picked(files)
-				}
-			})
-		})
-	var picker ui.Element = caption(ctx, "No repositories yet")
-	if len(options) > 0 {
-		picker = ui.Select(repo, options...).Small().Label("Repository").Key("board-repo").MinWidth(ui.Px(0)).Width(ui.Full)
-	}
-	box := ui.Div().Column().Gap(space1).Padding(space2).Radius(radiusL).
-		Border(1, t.BorderStrong).Background(t.Surface).
-		FocusWithin(ui.Style{BorderColor: t.TextSubtle}).
+	// The text's row keeps its place as the box opens, so the text area keeps its focus.
+	row := ui.Div().Key("board-draft-row").Row().Align(ui.Start).Gap(space2).
+		Child(ui.Div().PaddingTop(3).Shrink(0).Child(ui.Icon(icons.Plus).Size(14).Color(t.TextSubtle))).
+		Child(ui.Div().Column().Grow(1).MinWidth(ui.Px(0)).Child(area))
+	box := ui.Div().Column().Gap(space2).PaddingX(space2).PaddingY(6).Radius(radiusL).
+		FocusHandle(within).Key("board-new-task").
 		OnDrop(ui.Drop(func(f ui.Files, _ *ui.DropEvent) {
 			for i, p := range f {
 				attach.importPath(p, i == len(f)-1)
 			}
-		}))
-	if list := atts.Get(); len(list) > 0 {
+		})).
+		Child(row)
+	if !open {
+		return box.Cursor(ui.CursorText).Hover(ui.Style{Background: t.SurfaceHover}).OnClick(func() {
+			done.Set(false)
+			focus.Focus()
+		})
+	}
+	box = box.Border(1, t.Border).Background(t.Background).FocusWithin(ui.Style{BorderColor: t.BorderStrong})
+	if len(list) > 0 {
 		box = box.Child(a.attachmentStrip(ctx, "board", attach, list))
 	}
-	return box.
-		Child(area).
-		Child(ui.Div().Row().Align(ui.Center).Gap(space1).
-			Child(ui.Div().Grow(1).MinWidth(ui.Px(0)).Child(picker)).
-			Child(attachBtn).
-			Child(addBtn))
+	return box.Child(ui.Div().Key("board-draft-foot").Row().Align(ui.Center).Gap(space1).
+		Child(ui.Div().Grow(1).MinWidth(ui.Px(0)).Child(a.taskWhere(ctx, text, folders))).
+		Child(a.mentionFolder(draft, focus, folders)).
+		Child(ui.IconButton(icons.Paperclip).Ghost().Small().Key("board-attach").Label("Attach files").
+			Tooltip("Attach files · you can also paste or drop images").
+			OnClick(func() {
+				ctx.Window().OpenFiles(dialog.FileOptions{Title: "Attach files", Multiple: true}, func(r dialog.FileResult) {
+					if r.Err != nil {
+						a.notify(ui.ToastError, "Couldn't open the file picker", r.Err.Error())
+					} else if !r.Canceled {
+						files := r.Files
+						if len(files) == 0 {
+							for _, p := range r.Paths {
+								files = append(files, dialog.File{Name: filepath.Base(p), Path: p})
+							}
+						}
+						attach.picked(files)
+					}
+				})
+			})).
+		Child(ui.Button("Add").Small().Primary().Disabled(strings.TrimSpace(text) == "").Key("board-add").
+			Tooltip("Add the task (Enter) · Shift+Enter for a new line · it starts right away").OnClick(submit)))
+}
+
+// taskWhere says, under a task being written, which folders it @-mentions; nil when it names none.
+func (a *App) taskWhere(ctx *ui.Context, text string, folders []string) ui.Element {
+	t := ctx.Theme()
+	named := core.MentionedFolders(text, folders)
+	if len(named) == 0 {
+		return nil
+	}
+	names := make([]string, len(named))
+	for i, f := range named {
+		names[i] = filepath.Base(f)
+	}
+	return ui.Div().Row().Align(ui.Center).Gap(4).MinWidth(ui.Px(0)).
+		Child(ui.Icon(icons.FolderGit2).Size(12).Color(t.TextMuted)).
+		Child(ui.Text(strings.Join(names, " · ")).FontSize(11).Medium().TextColor(t.TextMuted).Truncate().MinWidth(ui.Px(0)))
+}
+
+// mentionFolder is the button that names a folder for the task being written: it types "@name" in.
+func (a *App) mentionFolder(draft *ui.Signal[string], focus *ui.FocusHandle, folders []string) ui.Element {
+	if len(folders) < 2 {
+		return nil
+	}
+	names := core.FolderNames(folders)
+	btn := ui.IconButton(icons.AtSign).Ghost().Small().Key("board-mention").Label("Name a folder").
+		Tooltip("Name a folder for this task · without one, Solo works out where it goes")
+	return ui.DropdownMenu(btn, func() []ui.MenuItem {
+		var items []ui.MenuItem
+		for _, f := range folders {
+			name := names[f]
+			icon := icons.FolderGit2
+			if slices.Contains(a.plain.Peek(), f) {
+				icon = icons.Folder
+			}
+			items = append(items, ui.MenuItem{Label: filepath.Base(f), Icon: icon, OnClick: func() {
+				s := draft.Peek()
+				if s != "" && !strings.HasSuffix(s, " ") && !strings.HasSuffix(s, "\n") {
+					s += " "
+				}
+				draft.Set(s + "@" + mentionPath(name) + " ")
+				focus.Focus()
+			}})
+		}
+		return items
+	})
+}
+
+// addTask adds the user's task to the board. Picking its folders takes a moment, so it shows as an
+// adding card until its card arrives; if it can't be added, its words go back in the box when the box
+// is empty.
+func (a *App) addTask(text string, list []attachment) { a.startTask(text, list, "") }
+
+// startTask adds a task to the board, as addTask does; a todo's (by its ID) is linked to its card, so
+// the todo is done when the card's work lands.
+func (a *App) startTask(text string, list []attachment, todo string) {
+	a.addingSeq++
+	c := addingCard{n: a.addingSeq, text: text, atts: list, todo: todo}
+	a.adding.Update(func(cs []addingCard) []addingCard { return append(slices.Clone(cs), c) })
+	spec := core.WorkerSpec{Prompt: text, FromUser: true}
+	for _, ref := range attachmentRefs(list) {
+		if core.IsFileAttachment(ref) {
+			spec.Files = append(spec.Files, ref)
+		} else {
+			spec.Images = append(spec.Images, ref)
+		}
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		v, err := a.b.CreateWorker(ctx, spec)
+		if err == nil && todo != "" {
+			a.linkTodo(todo, v.ID)
+		}
+		a.onUI(func() {
+			a.adding.Update(func(cs []addingCard) []addingCard {
+				return slices.DeleteFunc(slices.Clone(cs), func(x addingCard) bool { return x.n == c.n })
+			})
+			if err == nil {
+				return
+			}
+			a.notify(ui.ToastError, "Adding the task failed", err.Error())
+			if todo == "" && strings.TrimSpace(a.boardDraft.Peek()) == "" && len(a.boardAtts.Peek()) == 0 {
+				a.boardDraft.Set(c.text)
+				a.boardAtts.Set(c.atts)
+			}
+		})
+	}()
+}
+
+// addingCardView is a task Solo is still placing, in To do.
+func (a *App) addingCardView(ctx *ui.Context, c addingCard) ui.Element {
+	t := ctx.Theme()
+	return ui.Div().Column().Gap(space1+2).Padding(space3).Radius(radiusL).
+		Border(1, t.Border).Background(t.Background).Key(fmt.Sprintf("card-adding-%d", c.n)).
+		Label(firstLine(c.text)).
+		Child(ui.Div().Row().Align(ui.Start).Gap(space2).
+			Child(ui.Div().PaddingTop(3).Child(statusMark(ctx, core.StatusStarting))).
+			Child(ui.Text(firstLine(c.text)).FontSize(13).Medium().MaxLines(2).Grow(1).MinWidth(ui.Px(0)))).
+		Child(ui.Div().PaddingLeft(space4 + 2).
+			Child(ui.Text("Working out which folders it's about").FontSize(12).Medium().TextColor(workingColor(t)).MaxLines(2)))
+}
+
+// linkTodo links a todo to the thread that does it, besides those it has. Off the UI thread.
+func (a *App) linkTodo(todo, thread string) {
+	var threads []string
+	for _, td := range a.b.Todos(false) {
+		if td.ID == todo {
+			threads = td.Threads
+		}
+	}
+	threads = append(slices.Clone(threads), thread)
+	if _, err := a.b.UpdateTodo(todo, core.TodoChange{Threads: &threads}); err != nil {
+		a.notify(ui.ToastError, "Couldn't link the todo to its card", err.Error())
+	}
+}
+
+// todoTray is the todos at the foot of To do: the ones Solo keeps from the user's chats. Each starts
+// as a card with a click; one already on the board says where its card stands. It folds to its title,
+// and isn't there when there are none.
+func (a *App) todoTray(ctx *ui.Context) ui.Element {
+	t := ctx.Theme()
+	todos := a.todos.Get()
+	if len(todos) == 0 {
+		return nil
+	}
+	folded := a.todosFolded(ctx)
+	chevron := icons.ChevronDown
+	if folded {
+		chevron = icons.ChevronUp
+	}
+	head := ui.Div().Row().Align(ui.Center).Gap(6).PaddingX(space2).Height(ui.Px(30)).Radius(radiusS).
+		Cursor(ui.CursorPointer).Hover(ui.Style{Background: t.SurfaceHover}).
+		Role(access.RoleButton).Label("Todos").TabIndex(0).Key("todo-fold").
+		OnClick(func() {
+			fold := !folded
+			a.todoFold.Set(&fold)
+		}).
+		Child(ui.Text("Todos").FontSize(12).Semibold().TextColor(t.TextMuted).NoWrap()).
+		Child(ui.Text(fmt.Sprint(len(todos))).FontSize(12).TextColor(t.TextSubtle)).
+		Child(ui.Div().Grow(1)).
+		Child(ui.Icon(chevron).Size(14).Color(t.TextSubtle))
+	tray := ui.Div().Column().Gap(1).PaddingX(space1).PaddingTop(space1).Shrink(0).Key("board-todos").Child(head)
+	if folded {
+		return tray
+	}
+	list := ui.Div().Column().Gap(1)
+	for _, td := range todos {
+		list = list.Child(ui.Component(func(ctx *ui.Context) ui.Element { return a.trayTodo(ctx, td) }).Key("todo-" + td.ID))
+	}
+	return tray.PaddingBottom(space2).Child(ui.Div().Column().MaxHeight(ui.Px(260)).ScrollY().Child(list))
+}
+
+// trayTodo is a todo in To do's tray: under the pointer (or always, with fingers), a tick that marks it
+// done and Start, which adds it to the board; once it has a card, where that card stands, which a click
+// opens.
+func (a *App) trayTodo(ctx *ui.Context, td core.Todo) ui.Element {
+	t := ctx.Theme()
+	hover := ui.Local(ctx, "hover", false)
+	var th *core.ThreadView
+	for _, id := range td.Threads {
+		if v, ok := a.thread(id); ok && v.Status != core.StatusDiscarded {
+			th = &v
+			if !core.Finished(v.Status) {
+				break // the one still working says most
+			}
+		}
+	}
+	starting := slices.ContainsFunc(a.adding.Get(), func(c addingCard) bool { return c.todo == td.ID })
+	mark := t.TextSubtle
+	if th != nil || starting {
+		mark = workingColor(t)
+	}
+	row := ui.Div().Row().Align(ui.Center).Gap(space2).PaddingX(space2).PaddingY(4).MinHeight(ui.Px(30)).Radius(radiusM).
+		OnMouseEnter(func() { hover.Set(true) }).OnMouseLeave(func() { hover.Set(false) }).
+		Child(ui.Div().Width(ui.Px(6)).Shrink(0).Child(dot(mark, 5)))
+	text := ui.Text(td.Text).FontSize(13).MaxLines(2).Grow(1).MinWidth(ui.Px(0))
+	switch {
+	case th != nil:
+		id := th.ID
+		return row.Cursor(ui.CursorPointer).Hover(ui.Style{Background: t.SurfaceHover}).
+			Role(access.RoleButton).Label(td.Text).TabIndex(0).Tooltip(th.Title).
+			OnClick(func() { a.toggleCard(id) }).
+			Child(text.TextColor(t.TextMuted)).
+			Child(ui.Text(statusLabel(*th)).FontSize(11).Medium().TextColor(statusColor(ctx, shownStatus(*th))).NoWrap().Shrink(0))
+	case starting:
+		return row.Child(text.TextColor(t.TextMuted)).
+			Child(ui.Text("Starting").FontSize(11).Medium().TextColor(workingColor(t)).NoWrap().Shrink(0))
+	}
+	row = row.Hover(ui.Style{Background: t.SurfaceHover}).Child(text)
+	if hover.Get() || a.Touch || isCompact(ctx) {
+		row = row.
+			Child(ui.IconButton(icons.Check).Ghost().Small().Key("todo-done-" + td.ID).Label("Mark “" + td.Text + "” done").
+				Tooltip("Done").OnClick(func() { a.completeTodo(td) })).
+			Child(ui.Button("Start").Small().Primary().Key("todo-start-" + td.ID).
+				Tooltip("Add it to the board: Solo works out where it goes").
+				OnClick(func() { a.startTask(td.Text, nil, td.ID) }))
+	}
+	return row
+}
+
+// boardUsage is the usage limits at the foot of To do, side by side: each one's name, the share used
+// and a thin bar, colored as in the rail, which opens the Usage page. When nothing says how much is
+// used, the notice that a limit is near or reached; else nothing.
+func (a *App) boardUsage(ctx *ui.Context) ui.Element {
+	t := ctx.Theme()
+	limits, now := a.rate.Get(), a.now()
+	row := ui.Div().Row().Wrap().Gap(space3).Width(ui.Full).MinWidth(ui.Px(0))
+	n := 0
+	for _, e := range limits {
+		used, ok := core.UsedFraction(e)
+		if !ok {
+			continue
+		}
+		n++
+		short, full := limitName(e.RateLimitType)
+		if short != "7d" {
+			short = strings.TrimPrefix(short, "7d ") // "Opus": the weekly one, by the 7d beside it
+		}
+		c := usageColor(t, e, used)
+		pctColor := t.TextMuted
+		if c != t.Accent {
+			pctColor = c
+		}
+		row = row.Child(ui.Div().Column().Gap(4).Grow(1).Basis(ui.Px(0)).MinWidth(ui.Px(56)).
+			Key("usage-" + e.RateLimitType).Tooltip(usageTip(e, used, true, now)).
+			Child(ui.Div().Row().Align(ui.Center).Gap(space1).
+				Child(ui.Text(short).FontSize(11).TextColor(t.TextSubtle).NoWrap().Truncate().Grow(1).MinWidth(ui.Px(0))).
+				Child(ui.Text(fmt.Sprintf("%d%%", percent(used))).FontSize(11).Medium().TextColor(pctColor).NoWrap())).
+			Child(ui.Div().Width(ui.Full).MinWidth(ui.Px(0)).Child(ui.ProgressBar(used).Label(full).Color(c).HideValue().
+				Width(ui.Full).MinWidth(ui.Px(0)).
+				Styles(ui.ProgressBarStyle{Track: ui.Style{Height: ui.Px(3), Radius: 1.5}, Fill: ui.Style{Radius: 1.5}}))))
+	}
+	foot := ui.Div().Column().Shrink(0).PaddingX(space1).PaddingBottom(space1).Key("board-usage")
+	box := ui.Div().Column().PaddingX(space2).PaddingY(space2).Radius(radiusM)
+	switch {
+	case n > 0:
+		box = box.Child(row)
+	default:
+		notice := usageNotice(ctx, limits, now)
+		if notice == nil {
+			return nil
+		}
+		box = box.Child(ui.Div().Row().Child(notice))
+	}
+	return foot.Child(ui.Div().Column().PaddingTop(space1).BorderEdges(ui.Edges{Top: 1}, t.Border).
+		Child(a.opensUsage(ctx, box)))
 }
 
 // viewToggle switches the window between Solo's conversation, beside the rail of threads, and the
