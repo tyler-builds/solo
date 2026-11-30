@@ -96,7 +96,7 @@ func (a *App) cardOverlay(ctx *ui.Context) ui.Element {
 	t := ctx.Theme()
 	winW, winH := ctx.WindowSize()
 	w := min(920, winW-2*space4)
-	h := min(winH*0.86, 900) - 120 // the modal's title and padding take the rest
+	h := min(winH*0.86, 900) - 80 // the modal's title, padding and gaps take the rest (see cardModalStyle)
 	ticking(ctx, th.InTurn || th.Card.CardWorking())
 
 	repos := repoLabel(th)
@@ -143,13 +143,25 @@ func (a *App) cardOverlay(ctx *ui.Context) ui.Element {
 		content = ui.Div().Column().Grow(1).MinHeight(ui.Px(0)).ScrollY().Child(a.cardOutcome(ctx, th))
 	}
 	reply := ui.Div().Shrink(0).Child(a.cardReplyBox(ctx, th))
-	// One gap between the header, the tabs, the content and the reply box.
+	// The tabs carry their own padding, so they sit close under the header; the tabs, the content and
+	// the reply box share one larger gap.
+	top := ui.Div().Column().Gap(space1).Shrink(0).Child(head).Child(tabRow)
 	body := ui.Div().Column().Gap(space3).Width(ui.Full).Height(ui.Px(h)).
-		Child(head).Child(tabRow).
+		Child(top).
 		Child(ui.Div().Column().Grow(1).MinHeight(ui.Px(0)).Child(content)).
 		Child(reply)
 	return ui.Modal(th.Title, body).Width(ui.Px(w)).MaxWidth(ui.Px(w)).CloseButton(true).CloseOnBackdrop().
-		OnClose(a.closeCard).Key("card-view")
+		Styles(cardModalStyle).OnClose(a.closeCard).Key("card-view")
+}
+
+// cardModalStyle is a tighter modal than the others, so the card's title, status and tabs read as one
+// header. The close button reaches past the title's line by space1 above and below, which centers it
+// on the first line and keeps it from making the row taller. The footer, which the card doesn't use,
+// takes back the gap above it, so the space under the reply box is the panel's padding.
+var cardModalStyle = ui.ModalStyle{
+	Panel:  ui.Style{Padding: ui.All(space4), Gap: space2},
+	Close:  ui.Style{Margin: ui.Edges{Top: -space1, Bottom: -space1}},
+	Footer: ui.Style{Margin: ui.Edges{Top: -space2}},
 }
 
 // cardStatusChip is where the open card stands, in one chip: why it is in its board column, that it
