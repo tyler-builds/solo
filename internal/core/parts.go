@@ -90,8 +90,16 @@ func (t *thread) part(repo string) *part {
 }
 
 // threadDir holds a multi-repository thread's worktrees, one folder per repository; its session runs
-// there.
+// there. It is named from the thread's title when its worktrees are made. The title can change after
+// that (nameTitle renames a new thread), so once a worktree exists the folder is the one that holds it.
 func (c *Core) threadDir(row store.Thread) string {
+	if ps := loadParts(row); len(ps) > 1 {
+		for _, p := range ps {
+			if p.Worktree != "" && !p.InPlace {
+				return filepath.Dir(p.Worktree)
+			}
+		}
+	}
 	return filepath.Join(c.worktreesDir(), "threads", git.Slug(row.Title)+"-"+row.ID[:6])
 }
 
