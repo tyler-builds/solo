@@ -153,7 +153,7 @@ func cardReason(ctx *ui.Context, th core.ThreadView, col string) (string, ui.Col
 			}
 			return "In review", info
 		}
-		if th.CanMerge && !checksPending(th) {
+		if mergeWaits(th) && !checksPending(th) {
 			return "Ready to merge", t.Success
 		}
 		return statusLabel(th), statusColor(ctx, shownStatus(th))
@@ -176,6 +176,8 @@ func cardReason(ctx *ui.Context, th core.ThreadView, col string) (string, ui.Col
 			return "Merge conflicts", t.Danger
 		case checksFailing(th):
 			return "Checks failed", t.Danger
+		case prsToOpen(th) != "":
+			return prsToOpen(th), t.Success
 		case checksPending(th):
 			return "Waiting for checks", t.Warning
 		case th.CanOpenPR || th.CanMerge || th.CanMergeLocal:
@@ -200,6 +202,8 @@ func cardReason(ctx *ui.Context, th core.ThreadView, col string) (string, ui.Col
 		return "Blocked", t.Danger
 	case need == core.BriefNeedInput:
 		return "Needs input", t.Warning
+	case prsToOpen(th) != "":
+		return prsToOpen(th), t.Success
 	case th.CanOpenPR || th.CanMerge || th.CanMergeLocal:
 		return "Ready to merge", t.Success
 	case th.InPlace || th.Scratch:
@@ -208,6 +212,24 @@ func cardReason(ctx *ui.Context, th core.ThreadView, col string) (string, ui.Col
 		return "Answered", info
 	}
 	return "Review", t.Success
+}
+
+// prsToOpen says how many of a thread's repositories still need a pull request while another's is
+// open ("1 MR to open"), or "" when none do.
+func prsToOpen(th core.ThreadView) string {
+	if len(openPRs(th)) == 0 {
+		return ""
+	}
+	n, noun := 0, ""
+	for _, p := range th.Parts {
+		if p.CanOpenPR {
+			n, noun = n+1, p.Forge.Noun()
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return plural(n, noun) + " to open"
 }
 
 // boardView is the board.

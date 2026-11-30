@@ -169,7 +169,7 @@ func (t *thread) view() ThreadView {
 			pv.PR = &pr
 		}
 		prOpen := p.prOpen()
-		hasWork := settled && p.changed != 0
+		hasWork := settled && p.changed != 0 && !p.landed() // a merged pull request's work isn't to land again
 		pv.CanMergeLocal = hasWork && !prOpen
 		pv.CanOpenPR = hasWork && !prOpen && p.forge != forge.None
 		pv.CanMarkReady = prOpen && p.PR.Draft && !t.inTurn && len(t.bg) == 0
@@ -185,7 +185,7 @@ func (t *thread) view() ThreadView {
 		default:
 			v.Changed += p.changed
 		}
-		if p.changed != 0 && (p.PR == nil || p.PR.State != forge.StateMerged) {
+		if p.changed != 0 && !p.landed() {
 			allLanded = false
 		}
 		v.Parts = append(v.Parts, pv)
@@ -1500,8 +1500,7 @@ func (c *Core) finishIfLanded(id string) {
 		return
 	}
 	for _, p := range t.parts {
-		merged := p.PR != nil && p.PR.State == forge.StateMerged
-		if p.changed != 0 && !merged {
+		if p.changed != 0 && !p.landed() {
 			c.mu.Unlock()
 			return
 		}
@@ -1852,6 +1851,8 @@ func (c *Core) recount(id string) bool {
 	defer cancel()
 	counts := map[string]int{}
 	kinds := map[string]forge.Kind{}
+	fresh := map[string]bool{}      // a merged pull request's part with changes since (part.fresh)
+	landedAt := map[string]string{} // where a part's pull request merged, when it wasn't recorded
 	pushed := false
 	if v.HasSnapshot {
 		p := v.Parts[0]
@@ -1882,6 +1883,16 @@ func (c *Core) recount(id string) bool {
 			return false
 		}
 		counts[p.Repo], kinds[p.Repo] = len(files), c.forgeFor(p.Repo)
+		if p.PR != nil && p.PR.State == forge.StateMerged {
+			from := p.Landed
+			if from == "" { // it merged before Solo recorded where: the branch as it is now is what merged
+				from, _ = git.Run(ctx, p.Worktree, "rev-parse", "HEAD")
+				landedAt[p.Repo] = from
+			}
+			if since, err := git.Changes(ctx, p.Worktree, from); from != "" && err == nil {
+				fresh[p.Repo] = len(since) > 0
+			}
+		}
 		if p.PR != nil && p.PR.State == forge.StateOpen && !v.InTurn && c.pushPR(ctx, v, p) {
 			pushed = true
 		}
@@ -1897,6 +1908,15 @@ func (c *Core) recount(id string) bool {
 	}
 	changed := false
 	for _, p := range t.parts {
+		if at := landedAt[p.Repo]; at != "" && p.Landed == "" {
+			p.Landed = at
+			if err := c.saveLocked(t); err != nil {
+				c.log.Warn("core: saving where a pull request merged", "thread", id, "err", err)
+			}
+		}
+		if f := fresh[p.Repo]; f != p.fresh {
+			p.fresh, changed = f, true
+		}
 		n, ok := counts[p.Repo]
 		if !ok || (p.changed == n && p.forge == kinds[p.Repo]) {
 			continue

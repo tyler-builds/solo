@@ -1002,7 +1002,8 @@ func TestParsePRText(t *testing.T) {
 }
 
 // fakeGHMulti is a gh for several repositories: each pull request is numbered in turn and named after
-// the folder gh runs in; views answer from view.json with the asked URL and number filled in.
+// the folder gh runs in; views answer from view.json (or view-<number>.json, when there is one) with
+// the asked URL and number filled in.
 func fakeGHMulti(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -1013,7 +1014,8 @@ case "$1 $2" in
   n=$(( $(cat "$d/n" 2>/dev/null || echo 0) + 1 )); echo $n > "$d/n"
   echo "$(basename "$PWD") $@" >> "$d/create"
   echo "https://github.com/acme/$(basename "$PWD")/pull/$n" ;;
-"pr view") num="${3##*/}"; sed -e "s|__URL__|$3|" -e "s|__NUM__|$num|" "$d/view.json" ;;
+"pr view") num="${3##*/}"; f="$d/view.json"; [ -f "$d/view-$num.json" ] && f="$d/view-$num.json"
+  sed -e "s|__URL__|$3|" -e "s|__NUM__|$num|" "$f" ;;
 "pr edit") echo "$@" >> "$d/edit" ;;
 "pr merge") echo "$@" >> "$d/merge" ;;
 *) echo "unexpected: $@" >&2; exit 1 ;;

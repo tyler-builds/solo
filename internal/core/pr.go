@@ -896,6 +896,10 @@ func (c *Core) applyPR(id, repo string, pr forge.PR, event string) {
 		return
 	}
 	p.PR = &pr
+	merged := pr.State == forge.StateMerged && old.State != forge.StateMerged
+	if merged {
+		p.fresh = false // what it had merged with it
+	}
 	if event != "" || !same { // checks ticking over one by one is progress, not news
 		t.row.UpdatedAt = now()
 	}
@@ -904,7 +908,11 @@ func (c *Core) applyPR(id, repo string, pr forge.PR, event string) {
 	multi := len(t.parts) > 1
 	name := filepath.Base(p.Repo)
 	base, _ := ConflictsBase(p.BaseBranch, &pr)
+	wt := p.Worktree
 	c.mu.Unlock()
+	if merged && wt != "" {
+		c.recordLanded(id, repo, wt)
+	}
 
 	noun := fmt.Sprintf("%s #%d", pr.Kind.Noun(), pr.Number)
 	if multi {
@@ -953,6 +961,25 @@ func (c *Core) applyPR(id, repo string, pr forge.PR, event string) {
 	}
 	if event == PRMerged {
 		c.finishIfLanded(id)
+	}
+}
+
+// recordLanded records a part's branch commit as what its pull request merged (Part.Landed), when
+// Solo sees it merge: changes made after are new work, still to land.
+func (c *Core) recordLanded(id, repo, worktree string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	head, err := git.Run(ctx, worktree, "rev-parse", "HEAD")
+	cancel()
+	if err != nil {
+		return // recount records it then
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t := c.threads[id]; t != nil {
+		if p := t.part(repo); p != nil && p.PR != nil && p.PR.State == forge.StateMerged {
+			p.Landed = head
+			_ = c.saveLocked(t)
+		}
 	}
 }
 
