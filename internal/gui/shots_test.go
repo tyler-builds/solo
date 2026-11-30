@@ -503,6 +503,14 @@ func TestShots(t *testing.T) {
 		{"board-card-deferred", func(a *App, f *fakeBackend) { planningCard(a, f, true); a.openCard("e1e2e3e4-readme") }},
 		{"board-deferred", func(a *App, f *fakeBackend) { planningCard(a, f, true) }},
 		{"phone-board-card", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("c3d4e5f6-forms") }},
+		// A card whose PR conflicts with its base branch: in Your turn, and open beside the board.
+		{"board-conflicts", conflictsDemo},
+		{"rail-conflicts", func(a *App, f *fakeBackend) {
+			f.threads = append(f.threads, checksThread(conflictsID, "Rename the audit columns", conflictsPR(99, false)))
+			a.setThreads(f.Threads())
+			a.openThread(conflictsID, "conversation")
+		}},
+		{"board-conflicts-open", func(a *App, f *fakeBackend) { conflictsDemo(a, f); a.openThread(conflictsID, "conversation") }},
 		{"busy-board", boardDemo},
 		{"phone-board", boardDemo},
 		{"phone-board-solo", func(a *App, f *fakeBackend) { boardDemo(a, f); a.setBoardSolo(true) }},

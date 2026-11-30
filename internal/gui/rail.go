@@ -23,7 +23,7 @@ var railGroups = []struct {
 	statuses []string
 }{
 	{"Needs answer", []string{core.StatusWaiting}},
-	{"Failed", []string{core.StatusFailed, statusChecksFailed}},
+	{"Failed", []string{core.StatusFailed, statusChecksFailed, statusConflicts}},
 	{"Ready", []string{core.StatusIdle}},
 	{"Waiting for checks", []string{statusChecksRunning}},
 	{"In review", []string{statusInReview}},
@@ -192,7 +192,8 @@ func (a *App) repoMenu(ctx *ui.Context) ui.Element {
 	})
 }
 
-// needsUser reports whether a thread waits on the user: a question, a failure, or work to review. A
+// needsUser reports whether a thread waits on the user: a question, a failure, merge conflicts on its
+// pull request, or work to review. A
 // scratch thread (store.Thread.Scratch) has no work to review: only a question or a failure.
 func needsUser(th core.ThreadView) bool {
 	if th.Card.CardWorking() {
@@ -200,6 +201,9 @@ func needsUser(th core.ThreadView) bool {
 	}
 	if th.Scratch {
 		return th.Status == core.StatusWaiting || th.Status == core.StatusFailed
+	}
+	if shownStatus(th) == statusConflicts {
+		return true // its pull request can't merge until the conflicts are resolved
 	}
 	if th.PR != nil && th.PR.State == forge.StateOpen {
 		return th.CanMerge && !th.PR.AutoMerge // checks passed and it waits for the user's Merge
@@ -338,7 +342,7 @@ func branchLabel(th core.ThreadView) string {
 
 // activityLine says what a thread is doing or did, in a line.
 func (a *App) activityLine(th core.ThreadView) string {
-	if s := shownStatus(th); s == statusChecksRunning || s == statusInReview || s == statusChecksFailed {
+	if s := shownStatus(th); s == statusChecksRunning || s == statusInReview || s == statusChecksFailed || s == statusConflicts {
 		if open := openPRs(th); len(open) > 1 {
 			return prsLine(open)
 		} else if len(open) == 1 {
@@ -404,6 +408,8 @@ func prLine(pr *forge.PR) string {
 	switch {
 	case pr.Draft:
 		parts = append(parts, "draft")
+	case pr.Conflicts:
+		parts = append(parts, "merge conflicts")
 	case pr.Checks == forge.ChecksFailing:
 		parts = append(parts, "checks failed")
 	case pr.Mergeable:
@@ -417,13 +423,15 @@ func prLine(pr *forge.PR) string {
 	return strings.Join(parts, " · ")
 }
 
-// prsLine sums up several pull requests: "3 PRs · 1 failing".
+// prsLine sums up several pull requests: "3 PRs · 1 failing", "3 PRs · 1 conflicting".
 func prsLine(prs []*forge.PR) string {
-	failing, ready, drafts := 0, 0, 0
+	conflicting, failing, ready, drafts := 0, 0, 0, 0
 	for _, pr := range prs {
 		switch {
 		case pr.Draft:
 			drafts++
+		case pr.Conflicts:
+			conflicting++
 		case pr.Checks == forge.ChecksFailing:
 			failing++
 		case pr.Mergeable:
@@ -432,6 +440,8 @@ func prsLine(prs []*forge.PR) string {
 	}
 	parts := []string{fmt.Sprintf("%d %ss", len(prs), prs[0].Kind.Noun())}
 	switch {
+	case conflicting > 0:
+		parts = append(parts, fmt.Sprintf("%d conflicting", conflicting))
 	case failing > 0:
 		parts = append(parts, fmt.Sprintf("%d failing", failing))
 	case ready == len(prs):

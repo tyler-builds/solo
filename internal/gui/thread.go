@@ -181,6 +181,8 @@ func (a *App) repoChips(ctx *ui.Context, th core.ThreadView) []ui.Element {
 				c, tip = ui.Hex(pal(t).info), "Merged"
 			case pr.State == forge.StateClosed:
 				c, tip = t.TextSubtle, "Closed"
+			case pr.Conflicts:
+				c, tip = t.Danger, "Merge conflicts with "+p.BaseBranch
 			case pr.Checks == forge.ChecksFailing:
 				c, tip = t.Danger, "Checks failed: "+strings.Join(checkNamesOf(pr.Failed), ", ")
 			case pr.Mergeable:
@@ -223,8 +225,9 @@ const headerChecksMinWidth = 520
 
 // headerChecks says in a thread's header where its pull requests' checks stand, counted, in the merge
 // card's colors: "3 passed · 2 running", "4 passed · 1 failed". A forge without counts (GitLab's one
-// pipeline) gets the plain words. It follows the checks as Solo polls them. nil without an open pull
-// request, with no checks on it, and once the thread has landed.
+// pipeline) gets the plain words, and merge conflicts say so in their place. It follows the checks as
+// Solo polls them. nil without an open pull request, with no checks or conflicts on it, and once the
+// thread has landed.
 func (a *App) headerChecks(ctx *ui.Context, th core.ThreadView) ui.Element {
 	switch th.Status {
 	case core.StatusMerged, core.StatusDiscarded, core.StatusArchived:
@@ -234,7 +237,7 @@ func (a *App) headerChecks(ctx *ui.Context, th core.ThreadView) ui.Element {
 	if len(prs) == 0 && th.PR != nil && th.PR.State == forge.StateOpen {
 		prs = []*forge.PR{th.PR}
 	}
-	if !slices.ContainsFunc(prs, func(pr *forge.PR) bool { return pr.Checks != forge.ChecksNone }) {
+	if !slices.ContainsFunc(prs, func(pr *forge.PR) bool { return pr.Checks != forge.ChecksNone || pr.Conflicts }) {
 		return nil
 	}
 	cs := checksOf(prs)

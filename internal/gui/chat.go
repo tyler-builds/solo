@@ -1862,11 +1862,18 @@ func mergeChecks(th core.ThreadView) (checksState, bool) {
 	return checksState{}, false
 }
 
+// checksConflicts stands in checksState for a pull request that conflicts with its base branch: its
+// checks don't matter until the conflicts are resolved, since it can't merge either way and resolving
+// them runs the checks again.
+const checksConflicts = "conflicts"
+
 // checksLook is the icon and color of where checks stand: a dashed circle, muted, until they start,
-// a check, a timer while they run, a cross once one fails.
+// a check, a timer while they run, a cross once one fails, and a merge conflict's mark over them all.
 func checksLook(ctx *ui.Context, checks string) (*icons.Icon, ui.Color) {
 	t := ctx.Theme()
 	switch checks {
+	case checksConflicts:
+		return icons.GitMergeConflict, t.Danger
 	case forge.ChecksFailing:
 		return icons.CircleX, t.Danger
 	case forge.ChecksPending:
@@ -1879,7 +1886,7 @@ func checksLook(ctx *ui.Context, checks string) (*icons.Icon, ui.Color) {
 
 // checksState is where a merge's checks stand, as its card says it.
 type checksState struct {
-	checks    string // forge.ChecksPassing, ChecksWaiting, ChecksPending or ChecksFailing
+	checks    string // forge.ChecksPassing, ChecksWaiting, ChecksPending or ChecksFailing, or checksConflicts
 	text, tip string
 	// n sums the checks of every pull request; counted is false when a forge gave none to sum.
 	n       forge.CheckCounts
@@ -1907,8 +1914,13 @@ func (s checksState) tally() string {
 // checksOf sums up the checks of a thread's open pull requests: "Checks: 6/7 passed · 1 running"
 // while they run, "Checks failed: 1 of 7" once one fails (failure wins over running), "Waiting for
 // checks" while one's checks haven't started yet (a pull request just opened), "Checks passed" when
-// done. A forge that reports no counts (GitLab's one pipeline) gets the plain words.
+// done. A forge that reports no counts (GitLab's one pipeline) gets the plain words. Merge conflicts
+// on any of them win over all of it: "Merge conflicts".
 func checksOf(prs []*forge.PR) checksState {
+	if slices.ContainsFunc(prs, func(pr *forge.PR) bool { return pr.Conflicts }) {
+		return checksState{checks: checksConflicts, text: "Merge conflicts",
+			tip: "It conflicts with its base branch, and can't merge until the conflicts are resolved"}
+	}
 	var n forge.CheckCounts
 	var failed []string
 	pending, waiting, counted := false, false, true

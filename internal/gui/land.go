@@ -178,7 +178,7 @@ func (a *App) buttonSpec(th core.ThreadView) (landSpec, bool) {
 				tip: fmt.Sprintf("Merge %s #%d into %s", th.PR.Kind.Noun(), th.PR.Number, th.BaseBranch),
 				run: func() { a.merge(id) }}, true
 		}
-		if th.PR.AutoMerge {
+		if th.PR.AutoMerge && !th.PR.Conflicts { // auto-merge waits forever on conflicts: say why instead
 			return landSpec{label: "Auto-merge on", icon: icons.Timer, status: true, tip: "It merges once its required checks pass"}, true
 		}
 		return landSpec{label: "Merge", icon: icons.GitMerge, disabled: true, tip: "Can't merge yet: " + th.PR.Blocked}, true
@@ -245,7 +245,7 @@ func (a *App) mergeSpecMulti(th core.ThreadView) (landSpec, bool) {
 	targets, ready := mergeTargets(th)
 	autoAll := len(targets) > 0
 	for _, p := range targets {
-		autoAll = autoAll && p.PR != nil && p.PR.AutoMerge && !p.CanMerge
+		autoAll = autoAll && p.PR != nil && p.PR.AutoMerge && !p.PR.Conflicts && !p.CanMerge
 	}
 	switch len(targets) {
 	case 0:

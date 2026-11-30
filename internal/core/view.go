@@ -381,7 +381,7 @@ type Change struct {
 	// For ChangeThread: the status before and after, equal when something else changed.
 	PrevStatus, Status string
 	// PREvent is set when something happened to one of the thread's pull requests: PROpened, PRFound,
-	// PRChecksFailed, PRChecksPassed, PRMerged or PRClosed. Repo is its repository.
+	// PRChecksFailed, PRChecksPassed, PRConflicts, PRMerged or PRClosed. Repo is its repository.
 	PREvent string
 	Repo    string
 	// For ChangeAnswer: the question and what became of it.
@@ -408,6 +408,7 @@ const (
 	PRFound        = "found" // opened outside Solo (by the thread itself, say), and now followed
 	PRChecksFailed = "checks_failed"
 	PRChecksPassed = "checks_passed"
+	PRConflicts    = "conflicts" // it conflicts with its base branch and can't merge until resolved
 	PRMerged       = "merged"
 	PRClosed       = "closed"
 )
@@ -534,7 +535,8 @@ type Settings struct {
 	AutoMerge bool `json:"autoMerge,omitempty"`
 	// MergeMethod is how pull requests merge: squash, merge or rebase.
 	MergeMethod string `json:"mergeMethod,omitempty"`
-	// OnChecksFail is what happens when a pull request's checks fail: ChecksFix or ChecksNotify.
+	// OnChecksFail is what happens when a pull request's checks fail, or it conflicts with its base
+	// branch: ChecksFix or ChecksNotify.
 	OnChecksFail string `json:"onChecksFail,omitempty"`
 
 	// Setup is where the first-run setup stands: "" before it ever showed, the step to resume at

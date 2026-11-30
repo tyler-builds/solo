@@ -77,7 +77,7 @@ func boardColumn(th core.ThreadView, busy bool) string {
 	case core.Active(th.Status):
 		return colWorking
 	}
-	if len(cardPRs(th)) > 0 && th.Status != core.StatusFailed && !checksFailing(th) {
+	if len(cardPRs(th)) > 0 && th.Status != core.StatusFailed && !checksFailing(th) && !prConflicts(th) {
 		if needsUser(th) {
 			return colYou // its checks passed, and it waits for the user's Merge
 		}
@@ -100,6 +100,12 @@ func cardPRs(th core.ThreadView) []*forge.PR {
 // checksFailing reports whether checks failed on one of a thread's open pull requests.
 func checksFailing(th core.ThreadView) bool {
 	return slices.ContainsFunc(cardPRs(th), func(pr *forge.PR) bool { return pr.Checks == forge.ChecksFailing })
+}
+
+// prConflicts reports whether one of a thread's open pull requests conflicts with its base branch:
+// the user's, or their agent's, to resolve, not a wait on someone else.
+func prConflicts(th core.ThreadView) bool {
+	return slices.ContainsFunc(cardPRs(th), func(pr *forge.PR) bool { return pr.Conflicts })
 }
 
 // checksPending reports whether checks are still running, or waiting to start, on one of a thread's
@@ -145,6 +151,8 @@ func cardReason(ctx *ui.Context, th core.ThreadView, col string) (string, ui.Col
 			return "Needs input", t.Warning
 		case th.Card.Need == core.BriefNeedBlocked:
 			return "Blocked", t.Danger
+		case prConflicts(th):
+			return "Merge conflicts", t.Danger
 		case checksFailing(th):
 			return "Checks failed", t.Danger
 		case checksPending(th):
@@ -161,6 +169,8 @@ func cardReason(ctx *ui.Context, th core.ThreadView, col string) (string, ui.Col
 		return "Question", t.Warning
 	case th.Status == core.StatusFailed:
 		return "Failed", t.Danger
+	case prConflicts(th):
+		return "Merge conflicts", t.Danger
 	case checksFailing(th):
 		return "Checks failed", t.Danger
 	case th.Status == core.StatusInterrupted:

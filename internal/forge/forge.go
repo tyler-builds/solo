@@ -395,14 +395,14 @@ func (c *Client) View(ctx context.Context, dir string, pr PR) (PR, error) {
 	default: // none reported yet: none run, or GitHub hasn't queued them yet
 		pr.Checks = ChecksWaiting
 	}
-	pr.Mergeable, pr.Blocked = false, ""
+	pr.Mergeable, pr.Blocked, pr.Conflicts = false, "", false
 	switch v.MergeStateStatus {
 	case "CLEAN", "HAS_HOOKS", "UNSTABLE":
 		pr.Mergeable = true
 	case "BEHIND":
 		pr.Blocked = "behind its base branch"
 	case "DIRTY":
-		pr.Blocked = "has conflicts"
+		pr.Blocked, pr.Conflicts = "has conflicts", true
 	case "DRAFT":
 		pr.Blocked = "is a draft"
 	case "BLOCKED":
@@ -509,6 +509,7 @@ func (c *Client) viewGitLab(ctx context.Context, dir string, pr PR) (PR, error) 
 		}
 	}
 	pr.Mergeable = v.DetailedMergeStatus == "mergeable"
+	pr.Conflicts = v.DetailedMergeStatus == "conflict"
 	pr.Blocked = map[string]string{
 		"ci_must_pass": "waiting for the pipeline", "ci_still_running": "waiting for the pipeline",
 		"not_approved": "waiting for approval", "conflict": "has conflicts", "need_rebase": "needs a rebase",

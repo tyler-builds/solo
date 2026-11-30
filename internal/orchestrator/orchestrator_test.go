@@ -1001,3 +1001,75 @@ func TestToolsPassFiles(t *testing.T) {
 		t.Fatalf("a missing file: %s", out)
 	}
 }
+
+// A pull request that comes to conflict with its base branch reaches Solo: by default asking it to
+// have the thread merge the base in and resolve it, and with Settings.OnChecksFail at notify, to tell
+// the user instead.
+func TestConflictsReachSolo(t *testing.T) {
+	c, o := setup(t)
+	ctx := context.Background()
+	run := func(dir string, args ...string) {
+		t.Helper()
+		if _, err := git.Run(ctx, dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := filepath.Join(c.Settings().Folders[0], "web")
+	origin := repo + ".git"
+	run(repo, "clone", "-q", "--bare", repo, origin)
+	run(repo, "remote", "add", "origin", origin)
+	run(repo, "config", "solo.forge", "github")
+	gh := t.TempDir()
+	view := filepath.Join(gh, "view.json")
+	setView := func(merge string) {
+		t.Helper()
+		j := `{"number":7,"url":"https://github.com/acme/web/pull/7","state":"OPEN","isDraft":false,"autoMergeRequest":null,"mergeStateStatus":"` +
+			merge + `","reviewDecision":"","statusCheckRollup":[]}`
+		if err := os.WriteFile(view, []byte(j), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(gh, "gh"), []byte(`#!/bin/sh
+case "$1 $2" in
+"pr create") echo "https://github.com/acme/web/pull/7" ;;
+"pr view") cat "`+view+`" ;;
+*) exit 1 ;;
+esac
+`), 0o755)
+	t.Setenv("PATH", gh+string(os.PathListSeparator)+os.Getenv("PATH"))
+	c.RescanRepos()
+	setView("BLOCKED")
+
+	idle := func(id string) func() bool {
+		return func() bool { v, _ := c.Thread(id); return v.Status == core.StatusIdle && !v.InTurn }
+	}
+	call(t, o, "spawn_thread", map[string]any{"repo": "web", "title": "Hello", "prompt": "write hello.txt hi"})
+	eventually(t, "worker counted", func() bool { v := onlyWorker(c); return idle(v.ID)() && v.Forge != "" && v.Changed > 0 })
+	w := onlyWorker(c)
+	if _, err := c.OpenPR(ctx, w.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	said := func(parts ...string) func() bool {
+		return func() bool {
+			for _, m := range syntheticMessages(c) {
+				if !slices.ContainsFunc(parts, func(p string) bool { return !strings.Contains(m, p) }) {
+					return true
+				}
+			}
+			return false
+		}
+	}
+
+	setView("DIRTY")
+	c.CheckPRs(ctx)
+	eventually(t, "Solo asked to have it resolved", said(`"Hello" (web): PR #7 (https://github.com/acme/web/pull/7) has merge conflicts with main`,
+		"Have the thread resolve it with message_thread", "merge origin/main into its branch", "not to push or merge the PR itself"))
+	eventually(t, "Solo idle", idle(core.OrchestratorID))
+
+	c.UpdateSettings(func(s *core.Settings) { s.OnChecksFail = core.ChecksNotify })
+	setView("CLEAN")
+	c.CheckPRs(ctx)
+	setView("DIRTY")
+	c.CheckPRs(ctx)
+	eventually(t, "Solo told to tell the user", said("has merge conflicts with main", "The user handles it themselves"))
+}

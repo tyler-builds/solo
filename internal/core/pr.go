@@ -903,12 +903,18 @@ func (c *Core) applyPR(id, repo string, pr forge.PR, event string) {
 	status := t.row.Status
 	multi := len(t.parts) > 1
 	name := filepath.Base(p.Repo)
+	base := p.BaseBranch
+	if base == "" || pr.Head == base {
+		base = "its base branch" // the pull request is its base branch's, which merges somewhere else
+	}
 	c.mu.Unlock()
 
 	noun := fmt.Sprintf("%s #%d", pr.Kind.Noun(), pr.Number)
 	if multi {
 		noun += " (" + name + ")"
 	}
+	conflicts := pr.State == forge.StateOpen && pr.Conflicts && !old.Conflicts
+	conflictsNotice := func() { c.addNotice(id, "warning", noun+" has merge conflicts with "+base+".") }
 	if event == "" {
 		switch {
 		case pr.State == forge.StateMerged && old.State != forge.StateMerged:
@@ -917,6 +923,15 @@ func (c *Core) applyPR(id, repo string, pr forge.PR, event string) {
 		case pr.State == forge.StateClosed && old.State != forge.StateClosed:
 			event = PRClosed
 			c.addNotice(id, "warning", noun+" was closed without merging.")
+		case conflicts:
+			// Ahead of failed checks: the fix merges the base in and pushes, which runs the checks
+			// again. When both come at once, Solo hears of the checks with the conflicts.
+			event, conflicts = PRConflicts, false
+			conflictsNotice()
+			if pr.Checks == forge.ChecksFailing && old.Checks != forge.ChecksFailing {
+				c.addNotice(id, "error", "Checks failed on "+noun+": "+checkNames(pr.Failed)+".")
+				c.proposalChecks(id, PRChecksFailed)
+			}
 		case pr.Checks == forge.ChecksFailing && old.Checks != forge.ChecksFailing:
 			event = PRChecksFailed
 			c.addNotice(id, "error", "Checks failed on "+noun+": "+checkNames(pr.Failed)+".")
@@ -927,6 +942,12 @@ func (c *Core) applyPR(id, repo string, pr forge.PR, event string) {
 	}
 	c.proposalChecks(id, event)
 	c.notify(Change{Kind: ChangeThread, ThreadID: id, PrevStatus: status, Status: status, PREvent: event, Repo: repo})
+	if conflicts {
+		// A pull request opened or found already conflicting: the next read sees no change, so it is
+		// said now, after the opening.
+		conflictsNotice()
+		c.notify(Change{Kind: ChangeThread, ThreadID: id, PrevStatus: status, Status: status, PREvent: PRConflicts, Repo: repo})
+	}
 	if event == PRMerged {
 		c.finishIfLanded(id)
 	}
@@ -934,7 +955,7 @@ func (c *Core) applyPR(id, repo string, pr forge.PR, event string) {
 
 func prSame(a, b forge.PR) bool {
 	return a.URL == b.URL && a.State == b.State && a.Checks == b.Checks && a.AutoMerge == b.AutoMerge &&
-		a.Mergeable == b.Mergeable && a.Blocked == b.Blocked && checkNames(a.Failed) == checkNames(b.Failed)
+		a.Mergeable == b.Mergeable && a.Blocked == b.Blocked && a.Conflicts == b.Conflicts && checkNames(a.Failed) == checkNames(b.Failed)
 }
 
 func checkNames(cs []forge.Check) string {
