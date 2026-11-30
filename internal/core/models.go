@@ -5,9 +5,13 @@ package core
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
+
+// modelID is in every Claude model ID, a provider's too: claude- and the model's family.
+var modelID = regexp.MustCompile(`claude-[a-z]`)
 
 // ModelAliases are the model names Claude Code takes in place of a model ID, offered until Claude Code
 // lists its own.
@@ -25,7 +29,7 @@ func CheckModel(model, effort string) (string, string, error) {
 	model, effort = strings.TrimSpace(model), strings.ToLower(strings.TrimSpace(effort))
 	if l := strings.ToLower(model); slices.Contains(ModelAliases, strings.TrimSuffix(l, "[1m]")) {
 		model = l
-	} else if model != "" && (!strings.Contains(l, "claude") || strings.ContainsAny(model, " \t\n")) {
+	} else if model != "" && (!modelID.MatchString(l) || strings.ContainsAny(model, " \t\n")) {
 		return "", "", fmt.Errorf("%q isn't a model: use %s, or a model ID such as claude-opus-5-5", model, strings.Join(ModelAliases, ", "))
 	}
 	if effort != "" && !slices.Contains(EffortLevels, effort) {

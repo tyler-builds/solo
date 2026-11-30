@@ -73,15 +73,18 @@ func builderModel(th core.ThreadView, s core.Settings) string {
 func modelName(m string) string {
 	rest, ok := strings.CutPrefix(m, "claude-")
 	if !ok {
-		if strings.ContainsAny(m, ".-:") {
+		if m == "" || strings.ContainsAny(m, ".-:") {
 			return m
 		}
 		return strings.ToUpper(m[:1]) + m[1:]
 	}
 	words := strings.Split(rest, "-")
+	if words[0] == "" || strings.Trim(words[0], "abcdefghijklmnopqrstuvwxyz") != "" {
+		return m
+	}
 	var version []string
 	for _, w := range words[1:] {
-		if len(w) > 2 || strings.Trim(w, "0123456789") != "" {
+		if w == "" || len(w) > 2 || strings.Trim(w, "0123456789") != "" {
 			return m // a dated or unusual ID
 		}
 		version = append(version, w)

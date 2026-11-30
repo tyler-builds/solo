@@ -313,7 +313,7 @@ func TestCheckModel(t *testing.T) {
 			t.Errorf("CheckModel(%q, %q) = %q, %q, %v", c.model, c.effort, m, e, err)
 		}
 	}
-	for _, c := range [][2]string{{"gpt-5", ""}, {"fable high", ""}, {"Fable High", ""}, {"", "extreme"}, {"opus", "default"}} {
+	for _, c := range [][2]string{{"gpt-5", ""}, {"claude", ""}, {"claude-", ""}, {"Claude-", ""}, {"claude-5-5", ""}, {"us.anthropic.claude", ""}, {"fable high", ""}, {"Fable High", ""}, {"", "extreme"}, {"opus", "default"}} {
 		if _, _, err := CheckModel(c[0], c[1]); err == nil {
 			t.Errorf("CheckModel(%q, %q) took it", c[0], c[1])
 		}
