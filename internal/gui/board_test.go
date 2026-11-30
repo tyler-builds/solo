@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tyler-builds/jamb/access"
 	"github.com/tyler-builds/jamb/ui"
 	"github.com/tyler-builds/jamb/ui/uitest"
 
@@ -62,6 +63,31 @@ func boardDemo(a *App, f *fakeBackend) {
 		}
 	}
 	a.cfg.Set(f.Settings())
+	a.setThreads(f.Threads())
+}
+
+// prCardID is the board card prCardDemo adds: three repositories, a PR open in each.
+const prCardID = "e5e6e7e8-landing"
+
+// prCardDemo is boardDemo with a card whose PRs are open in three repositories: two have passed their
+// checks and can merge, and the api's checks are still running.
+func prCardDemo(a *App, f *fakeBackend) {
+	boardDemo(a, f)
+	at := time.Now().Add(-time.Minute)
+	for i := range f.threads {
+		th := &f.threads[i]
+		if th.ID != prCardID {
+			continue
+		}
+		client := th.Parts[0].PR
+		client.Checks, client.Failed, client.Blocked, client.Mergeable = forge.ChecksPassing, nil, "", true
+		client.Counts = forge.CheckCounts{Total: 4, Passed: 4}
+		th.Parts[0].CanMerge = true
+		th.Card = &core.CardState{Lead: "lead-usage", Phase: core.CardReview, Need: core.BriefNeedReview,
+			Ask: "Add a tenant usage report: the API endpoint, the table it reads, and a page in the client.", AskAt: at.Add(-40 * time.Minute),
+			ReviewAt: at, Review: "The report is in: `GET /tenants/{id}/usage` reads the new `tenant_usage` table, and the client shows it under Billing.\n\n" +
+				"- ✓ The migration is reversible and the endpoint is paged\n- ✓ The client and db checks passed\n- ⚠ The api's checks are still running"}
+	}
 	a.setThreads(f.Threads())
 }
 
@@ -771,5 +797,70 @@ func TestBoardScrollbarClearsCards(t *testing.T) {
 	}
 	if n < 2 || !below {
 		t.Fatalf("the Working column doesn't overflow (%d cards)", n)
+	}
+}
+
+// TestCardViewPRs checks the open card's header: one status that agrees with the checks, and a link to
+// its PR, or a menu of them for a card in several repositories.
+func TestCardViewPRs(t *testing.T) {
+	defer func(f func(*ui.Context, string) error) { openURL = f }(openURL)
+	var urls []string
+	openURL = func(_ *ui.Context, url string) error { urls = append(urls, url); return nil }
+
+	const id = "c3d4e5f6-forms"
+	const url = "https://github.com/acme/web/pull/600"
+	f := demoBackend()
+	a := New(f)
+	boardDemo(a, f)
+	setThread(f, id, func(th *core.ThreadView) {
+		th.Forge, th.CanOpenPR, th.CanMerge, th.CanMergeLocal = forge.GitHub, false, true, false
+		th.PR = &forge.PR{Kind: forge.GitHub, Number: 600, URL: url, State: forge.StateOpen,
+			Checks: forge.ChecksPending, Counts: forge.CheckCounts{Total: 6, Passed: 4, Pending: 2}}
+		th.Parts = []core.PartView{{Part: core.Part{Repo: th.RepoPath, Branch: th.Branch, PR: th.PR},
+			Name: "web", Changed: th.Changed, Forge: forge.GitHub, CanMerge: true}}
+	})
+	a.setThreads(f.Threads())
+	u := uitest.New(t, a.Root, uitest.Size(1440, 900))
+	defer u.Close()
+	u.Settle()
+	if got := u.Get("card-" + id).Text(); !strings.Contains(got, "Waiting for checks") || strings.Contains(got, "Ready to merge") {
+		t.Errorf("the board card says %q", got)
+	}
+	a.openCard(id)
+	u.Settle()
+	if !u.Has("card-view") {
+		t.Fatal("the card doesn't open")
+	}
+	head := u.Get("card-view").Text()
+	if !strings.Contains(head, "Waiting for checks") || strings.Contains(head, "Ready to merge") {
+		t.Errorf("the card view says %q", head)
+	}
+	u.Click("card-view-pr-" + id)
+	u.Settle()
+	if len(urls) != 1 || urls[0] != url {
+		t.Fatalf("opened %q, want %q", urls, url)
+	}
+	a.closeCard()
+	u.Settle()
+
+	// A card in three repositories offers each one's PR.
+	urls = nil
+	prCardDemo(a, f)
+	a.openCard(prCardID)
+	u.Settle()
+	if head := u.Get("card-view").Text(); !strings.Contains(head, "Waiting for checks") || strings.Contains(head, "Ready to merge") {
+		t.Errorf("the card view says %q", head)
+	}
+	u.Click("card-view-prs-" + prCardID)
+	u.Settle()
+	for _, name := range []string{"client #88", "api #142", "db #31"} {
+		if !u.HasRole(access.RoleMenuItem, name) {
+			t.Errorf("the PR menu has no %q", name)
+		}
+	}
+	u.ByRole(access.RoleMenuItem, "api #142").Click()
+	u.Settle()
+	if len(urls) != 1 || urls[0] != "https://github.com/acme/api/pull/142" {
+		t.Fatalf("opened %q", urls)
 	}
 }
