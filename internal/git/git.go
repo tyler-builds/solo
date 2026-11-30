@@ -345,24 +345,7 @@ func Changes(ctx context.Context, worktree, base string) ([]FileChange, error) {
 	if err != nil {
 		return nil, err
 	}
-	byPath := map[string]*FileChange{}
-	var order []string
-	fields := strings.Split(names, "\x00")
-	for i := 0; i+1 < len(fields); i += 2 {
-		p := fields[i+1]
-		byPath[p] = &FileChange{Path: p, Status: fields[i]}
-		order = append(order, p)
-	}
-	for _, rec := range strings.Split(numstat, "\x00") {
-		parts := strings.SplitN(rec, "\t", 3)
-		if len(parts) != 3 {
-			continue
-		}
-		if fc := byPath[parts[2]]; fc != nil {
-			fc.Added, _ = strconv.Atoi(parts[0])
-			fc.Removed, _ = strconv.Atoi(parts[1])
-		}
-	}
+	byPath, order := parseChanges(numstat, names)
 	untracked, err := Run(ctx, worktree, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, err
@@ -386,6 +369,30 @@ func Changes(ctx context.Context, worktree, base string) ([]FileChange, error) {
 		out = append(out, *byPath[p])
 	}
 	return out, nil
+}
+
+// parseChanges reads git diff's -z output, --numstat and --name-status, into the changed files by
+// path, and the paths in git's order.
+func parseChanges(numstat, names string) (map[string]*FileChange, []string) {
+	byPath := map[string]*FileChange{}
+	var order []string
+	fields := strings.Split(names, "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		p := fields[i+1]
+		byPath[p] = &FileChange{Path: p, Status: fields[i]}
+		order = append(order, p)
+	}
+	for _, rec := range strings.Split(numstat, "\x00") {
+		parts := strings.SplitN(rec, "\t", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		if fc := byPath[parts[2]]; fc != nil {
+			fc.Added, _ = strconv.Atoi(parts[0])
+			fc.Removed, _ = strconv.Atoi(parts[1])
+		}
+	}
+	return byPath, order
 }
 
 // Diff returns the unified diff of the worktree against base, including untracked files.

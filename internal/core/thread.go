@@ -196,6 +196,7 @@ func (t *thread) view() ThreadView {
 	v.Unlanded = v.CanDone && v.HasWorktree && !landed && !Finished(t.row.Status)
 	if t.inPlace() {
 		v.InPlace, v.Unlanded = true, false
+		v.HasSnapshot = t.parts[0].Snapshot != ""
 	}
 	v.CanDiscard = v.IsWorker && !Finished(t.row.Status)
 	return v
@@ -343,8 +344,9 @@ func (c *Core) CreateWorker(ctx context.Context, spec WorkerSpec) (ThreadView, e
 		t.row.Model = c.settings.WorkerModel
 	}
 	var lead *thread
-	if spec.FromUser && inPlace == "" {
-		// A card on the board: a lead briefs this worker and reviews its work (card.go).
+	if spec.FromUser {
+		// A card on the board: a lead briefs this worker and reviews its work (card.go). In place, its
+		// review is of the changes since a snapshot of the folder (cardSnapshot).
 		lead = c.newLeadLocked(t, spec.Prompt, images)
 		if err := c.saveLocked(lead); err != nil {
 			c.mu.Unlock()
@@ -425,6 +427,8 @@ func (c *Core) startWorker(id string) {
 	repos := t.repos()
 	started := len(t.parts) > 0 && t.parts[0].Worktree != ""
 	inPlace := t.inPlace()
+	cs := t.card()
+	isCard := cs != nil && cs.Lead != ""
 	parts := make([]Part, len(t.parts))
 	for i, p := range t.parts {
 		parts[i] = p.Part
@@ -436,7 +440,19 @@ func (c *Core) startWorker(id string) {
 		if git.IsRepo(repos[0]) {
 			why = "Its repository has no commits yet"
 		}
-		c.addNotice(id, "info", fmt.Sprintf("Working directly in %s. %s, so there's no separate copy, diff or merge.", tildeDir(repos[0]), why))
+		switch {
+		case !isCard:
+			c.addNotice(id, "info", fmt.Sprintf("Working directly in %s. %s, so there's no separate copy, diff or merge.", tildeDir(repos[0]), why))
+		case parts[0].Snapshot != "":
+		default:
+			// The card's review, and its Changes, are of what changed since this snapshot (cardSettled).
+			if err := c.snapshotInPlace(id, repos[0]); err != nil {
+				c.log.Warn("core: snapshot", "thread", id, "err", err)
+				c.addNotice(id, "warning", fmt.Sprintf("Working directly in %s. %s, so there's no separate copy or merge, and Solo couldn't save a snapshot of it to show what changed: %v", tildeDir(repos[0]), why, err))
+			} else {
+				c.addNotice(id, "info", fmt.Sprintf("Working directly in %s. %s, so there's no separate copy or merge; Solo saved a snapshot of it to show what the card changes.", tildeDir(repos[0]), why))
+			}
+		}
 	}
 	if !started && !inPlace {
 		// One branch name for every repository, from the latest commit of each one's default branch (or
@@ -543,14 +559,15 @@ func workerInstructions(r store.Thread, commitRules string) string {
 other branches of the same repository at the same time; stay on your branch and in this worktree.`, r.RepoPath, r.Branch, r.BaseBranch)
 	if len(ps) == 1 && ps[0].InPlace {
 		return `You are a thread in Solo. Solo is the lead agent the user talks to; it gave you this task.
-You work directly in ` + ps[0].Repo + `, which isn't a git repository: your edits change the user's own
-files at once, with no branch or copy to review first, and other threads may work in the same folder.
+You work directly in ` + ps[0].Repo + `, which isn't in git (or has no commits yet): your edits change the
+user's own files at once, with no branch or copy to review first, and other threads may work in the same
+folder.
 
 - Do the task you were given completely, verifying your work (build, tests) where the project allows.
 - You own the whole task. When parts of it are independent and large, run them in parallel with
   subagents (the Agent tool), and always when Solo or the user asks you to.
 - Change only what the task needs, and be careful with deleting or overwriting files: there is no undo.
-  Don't run git init; the user decides whether this folder goes in git.
+  Don't run git init or commit; the user decides whether and when this folder goes in git.
 - End with a short summary of what you changed (each file) and anything left undone, for the user and
   Solo.
 ` + quietWakeRule + `
@@ -1110,8 +1127,12 @@ func (c *Core) resolveAsk(threadID, toolUseID string, res agent.AskResult, from 
 // repository's folder ("api/internal/x.go").
 func (c *Core) Changes(ctx context.Context, threadID string) ([]git.FileChange, error) {
 	v, ok := c.Thread(threadID)
-	if !ok || !v.HasWorktree {
+	if !ok || (!v.HasWorktree && !v.HasSnapshot) {
 		return nil, errors.New("this thread has no worktree")
+	}
+	if v.HasSnapshot {
+		p := v.Parts[0]
+		return c.snaps.Changes(ctx, p.Repo, p.Snapshot)
 	}
 	var out []git.FileChange
 	dirs := partDirs(partRepos(v.Parts))
@@ -1137,8 +1158,12 @@ func (c *Core) Changes(ctx context.Context, threadID string) ([]git.FileChange, 
 // Changes gives them.
 func (c *Core) Diff(ctx context.Context, threadID string) (string, error) {
 	v, ok := c.Thread(threadID)
-	if !ok || !v.HasWorktree {
+	if !ok || (!v.HasWorktree && !v.HasSnapshot) {
 		return "", errors.New("this thread has no worktree")
+	}
+	if v.HasSnapshot {
+		p := v.Parts[0]
+		return c.snaps.Diff(ctx, p.Repo, p.Snapshot, "")
 	}
 	var b strings.Builder
 	dirs := partDirs(partRepos(v.Parts))
@@ -1431,6 +1456,11 @@ func (c *Core) removeWorktrees(ctx context.Context, id string, keepBranches bool
 	dir := c.threadDir(t.row)
 	c.mu.Unlock()
 	for _, p := range ps {
+		if p.InPlace && p.Snapshot != "" {
+			if err := c.snaps.Drop(ctx, p.Repo, snapPrefix(id)); err != nil {
+				c.log.Warn("core: dropping snapshots", "repo", p.Repo, "err", err)
+			}
+		}
 		if p.InPlace || (p.Worktree == "" && p.Branch == "") { // never touch a folder worked in directly
 			continue
 		}
@@ -1444,7 +1474,7 @@ func (c *Core) removeWorktrees(ctx context.Context, id string, keepBranches bool
 	c.mu.Lock()
 	if t := c.threads[id]; t != nil {
 		for _, p := range t.parts {
-			p.Worktree = ""
+			p.Worktree, p.Snapshot = "", ""
 		}
 		_ = c.saveLocked(t)
 	}
@@ -1713,7 +1743,7 @@ func (c *Core) countChanges(id string) {
 // nothing to count, or it couldn't.
 func (c *Core) recount(id string) bool {
 	v, ok := c.Thread(id)
-	if !ok || !v.IsWorker || !v.HasWorktree || Finished(v.Status) {
+	if !ok || !v.IsWorker || (!v.HasWorktree && !v.HasSnapshot) || Finished(v.Status) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1721,6 +1751,15 @@ func (c *Core) recount(id string) bool {
 	counts := map[string]int{}
 	kinds := map[string]forge.Kind{}
 	pushed := false
+	if v.HasSnapshot {
+		p := v.Parts[0]
+		files, err := c.snaps.Changes(ctx, p.Repo, p.Snapshot)
+		if err != nil {
+			c.log.Warn("core: counting changes", "thread", id, "repo", p.Repo, "err", err)
+			return false
+		}
+		counts[p.Repo], kinds[p.Repo] = len(files), forge.None
+	}
 	for _, p := range v.Parts {
 		if p.Worktree == "" || p.BaseCommit == "" {
 			continue

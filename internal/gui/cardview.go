@@ -129,7 +129,7 @@ func (a *App) cardOverlay(ctx *ui.Context) ui.Element {
 
 	tab := a.cardTab.Get()
 	tabs := []ui.Tab[string]{{Value: "outcome", Label: "Outcome"}, {Value: "history", Label: "History"}}
-	if th.HasWorktree {
+	if hasChanges(th) {
 		label := "Changes"
 		if th.Changed > 0 {
 			label = fmt.Sprintf("Changes · %d", th.Changed)
