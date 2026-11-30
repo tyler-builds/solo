@@ -1223,7 +1223,10 @@ func (a *App) proposalCard(ctx *ui.Context, d core.ProposalData) ui.Element {
 			actions = actions.Child(ui.DropdownMenu(ui.IconButton(icons.Ellipsis).Ghost().Small().Label("More").Tooltip("More"),
 				func() []ui.MenuItem { return a.cardMenu(th, narrow) }))
 		}
-		if isCompact(ctx) {
+		// The row is about 290 wide (the land button, Review changes and "…"); a chat column too narrow
+		// for it inside the card's padding and the chat's gutters, as Solo's chat beside the board in a
+		// narrow window is, wraps it rather than letting "…" run past the card's edge.
+		if isCompact(ctx) || a.chatWidth(ctx) < 380 {
 			actions.Wrap()
 		}
 		card := ui.Div().Column().Gap(space3).Padding(cardPad).Radius(radiusL).Background(t.Surface).Key("proposal-"+d.ThreadID).

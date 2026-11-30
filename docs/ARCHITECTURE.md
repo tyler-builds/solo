@@ -414,8 +414,9 @@ or a card at a time, `BoardClearedCards`; History keeps them all). The column co
 cards.
 
 Solo's chat is still a click away on the board (`gui/boardsolo.go`): the title bar's chat button slides
-it out at the right, after any open thread, with the board still in view and usable beside it, and the
-button or Escape slides it back. A compact window opens it in a drawer from the right instead. It is
+it out at the right, after any open thread, with the board still in view and usable beside it. The
+button slides it back, and so does Escape while the focus is in the panel but not in a text field (in
+the composer, Escape only lets go of the keyboard). A compact window opens it in a drawer from the right instead. It is
 open for the session only, and closes when the board is switched off.
 
 The user doesn't pick a card's folders: `CreateWorker` with `FromUser` and no repository has Solo

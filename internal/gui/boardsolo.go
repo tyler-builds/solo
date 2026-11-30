@@ -109,11 +109,12 @@ func (a *App) boardSoloPanel(ctx *ui.Context) ui.Element {
 
 // boardSoloDrawer is Solo's chat over the board in a compact window: a drawer from the right, which
 // has no room beside the board for it. It is nil unless the board is on and the chat open. With the
-// board switched off, it also shuts the chat, so the next board starts without it.
+// board switched off, it also shuts the chat, so the next board starts without it: after the render,
+// as a render sets no signals.
 func (a *App) boardSoloDrawer(ctx *ui.Context) ui.Element {
 	if !a.cfg.Get().Board {
 		if a.boardSolo.Peek() || a.soloAnim.Peek() > 0 {
-			a.resetBoardSolo()
+			ctx.Post(a.resetBoardSolo)
 		}
 		return nil
 	}

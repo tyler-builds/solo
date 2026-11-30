@@ -964,8 +964,14 @@ func (a *App) center(ctx *ui.Context) ui.Element {
 		if onBoard {
 			mainLabel = "Board"
 		}
+		// Beside Solo's chat the board makes do with a column's width, so a narrow window still has
+		// room for the thread's own minimum; it scrolls sideways to the rest.
+		mainMin := float32(340)
+		if onBoard && a.soloAnim.Get() > 0 {
+			mainMin = boardColMin
+		}
 		main = ui.Split(
-			ui.Pane(orch).Min(ui.Px(340)).Key("orch").Label(mainLabel),
+			ui.Pane(orch).Min(ui.Px(mainMin)).Key("orch").Label(mainLabel),
 			pane,
 		).Grip(map[bool]ui.SplitGrip{true: ui.SplitGripOnHover, false: ui.SplitGripHidden}[anim >= 1]).
 			Styles(ui.SplitStyle{
