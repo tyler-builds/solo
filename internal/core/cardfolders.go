@@ -292,6 +292,10 @@ func (c *Core) removeCardPart(ctx context.Context, builderID, name string) (stri
 	rmErr := git.RemoveWorktree(ctx, gone.Repo, gone.Worktree, gone.Branch, !keep)
 	if rmErr != nil {
 		c.log.Warn("card: removing a repository's worktree", "repo", gone.Repo, "err", rmErr)
+	} else if d, ok := threadsFolder(filepath.Join(c.worktreesDir(), "threads"), gone.Worktree); ok && d != dir {
+		// The card's folder of added worktrees goes when the last of them does (os.Remove keeps it while
+		// it holds any), so threadDir falls back to the title, and nothing is left behind if it changed.
+		_ = os.Remove(d)
 	}
 
 	what := fmt.Sprintf("its worktree %s is gone", gone.Worktree)

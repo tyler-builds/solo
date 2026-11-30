@@ -700,6 +700,10 @@ func TestGrownCardRestores(t *testing.T) {
 	}
 	v, _ = e.c.Thread(v.ID)
 	paths := []string{v.Parts[0].Worktree, v.Parts[1].Worktree}
+	folder := cardFolder(e, v.Thread)
+	if filepath.Dir(paths[1]) != folder {
+		t.Fatalf("added at %s, not in the card's folder %s", paths[1], folder)
+	}
 	if err := e.c.Done(ctx, v.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -708,7 +712,7 @@ func TestGrownCardRestores(t *testing.T) {
 			t.Fatalf("%s outlived Done: %v", p, err)
 		}
 	}
-	if _, err := os.Stat(e.c.threadDir(v.Thread)); !os.IsNotExist(err) {
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
 		t.Fatalf("the card's folder of worktrees outlived Done: %v", err)
 	}
 	if err := e.c.Restore(ctx, v.ID); err != nil {
@@ -725,6 +729,118 @@ func TestGrownCardRestores(t *testing.T) {
 	}
 	if b, l := where(t, e, v.ID, r); b != bDir || l != lDir {
 		t.Fatalf("restored: builder in %s, lead in %s; was %s, %s", b, l, bDir, lDir)
+	}
+}
+
+// cardFolder is where a card's added repositories go: threads/<slug>-<id> under the worktrees, named
+// from the title it had when it made it.
+func cardFolder(e *env, row store.Thread) string {
+	return filepath.Join(e.c.worktreesDir(), "threads", "hello-"+row.ID[:6])
+}
+
+// renameCard changes a card's title, as nameTitle does.
+func renameCard(t *testing.T, e *env, id, title string) {
+	t.Helper()
+	e.c.mu.Lock()
+	defer e.c.mu.Unlock()
+	th := e.c.threads[id]
+	th.row.Title = title
+	if err := e.c.saveLocked(th); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A card that started with one repository gains two more, its title changing in between: both go in
+// the card's own folder, never the one every thread of its first repository shares, and Done leaves
+// neither worktrees nor that folder behind.
+func TestCardGainsTwoRepos(t *testing.T) {
+	e := cardEnv(t)
+	ctx := context.Background()
+	extraRepo(t, e, "lib")
+	extraRepo(t, e, "util")
+	v, r := reviewedCard(t, e)
+	bDir, _ := where(t, e, v.ID, r)
+	folder := cardFolder(e, v.Thread)
+	add := func(name string) ThreadView {
+		t.Helper()
+		if text, isErr := e.c.leadTool(r, toolAddRepo, json.RawMessage(`{"repo":"`+name+`"}`)); isErr {
+			t.Fatal(text)
+		}
+		v, _ := e.c.Thread(v.ID)
+		if got := v.Parts[len(v.Parts)-1].Worktree; got != filepath.Join(folder, name) {
+			t.Fatalf("%s added at %s, want it in %s", name, got, folder)
+		}
+		if e.c.threadDir(v.Thread) != folder || v.Dir != bDir || e.c.sessionDir(v.Thread) != bDir {
+			t.Fatalf("after adding %s: threadDir %s, view dir %s, session in %s", name, e.c.threadDir(v.Thread), v.Dir, e.c.sessionDir(v.Thread))
+		}
+		return v
+	}
+	add("lib")
+	renameCard(t, e, v.ID, "A new name for the card")
+	v = add("util")
+	if bp := e.c.openParams(v.Thread); len(bp.AdditionalDirectories) != 2 {
+		t.Fatalf("additional directories %v", bp.AdditionalDirectories)
+	}
+	paths := []string{v.Parts[0].Worktree, v.Parts[1].Worktree, v.Parts[2].Worktree}
+	shared := filepath.Dir(paths[0])
+	if err := e.c.Done(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range append(paths, folder) {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s outlived Done: %v", p, err)
+		}
+	}
+	if v, _ = e.c.Thread(v.ID); e.c.threadDir(v.Thread) != folder {
+		t.Fatalf("after Done: threadDir %s, want %s", e.c.threadDir(v.Thread), folder)
+	}
+	if err := e.c.Restore(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = e.c.Thread(v.ID)
+	for i, p := range paths {
+		if v.Parts[i].Worktree != p {
+			t.Fatalf("part %d restored at %s, was %s", i, v.Parts[i].Worktree, p)
+		}
+	}
+	if filepath.Dir(v.Parts[0].Worktree) != shared {
+		t.Fatalf("the first repository moved to %s", v.Parts[0].Worktree)
+	}
+}
+
+// A card whose added repositories are all taken off again loses their folder with the last one, so a
+// later title doesn't strand it, and the next one added goes in a folder named from the title now.
+func TestCardAddedReposAllRemoved(t *testing.T) {
+	e := cardEnv(t)
+	ctx := context.Background()
+	extraRepo(t, e, "lib")
+	v, r := reviewedCard(t, e)
+	folder := cardFolder(e, v.Thread)
+	call := func(name string) {
+		t.Helper()
+		if text, isErr := e.c.leadTool(r, name, json.RawMessage(`{"repo":"lib"}`)); isErr {
+			t.Fatal(text)
+		}
+	}
+	call(toolAddRepo)
+	call(toolRemoveRepo)
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("the card's folder outlived its last added repository: %v", err)
+	}
+	renameCard(t, e, v.ID, "Renamed")
+	call(toolAddRepo)
+	v, _ = e.c.Thread(v.ID)
+	again := filepath.Join(e.c.worktreesDir(), "threads", "renamed-"+v.ID[:6])
+	if v.Parts[1].Worktree != filepath.Join(again, "lib") {
+		t.Fatalf("added again at %s, want it in %s", v.Parts[1].Worktree, again)
+	}
+	if err := e.c.Done(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{folder, again} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s outlived Done: %v", p, err)
+		}
 	}
 }
 

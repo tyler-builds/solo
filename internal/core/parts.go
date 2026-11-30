@@ -93,16 +93,28 @@ func (t *thread) part(repo string) *part {
 
 // threadDir holds a multi-repository thread's worktrees, one folder per repository; its session runs
 // there. It is named from the thread's title when its worktrees are made. The title can change after
-// that (nameTitle renames a new thread), so once a worktree exists the folder is the one that holds it.
+// that (nameTitle renames a new thread), so once a worktree is in one the folder is the one that holds
+// it. Only a folder under threads counts: a card that started with one repository keeps that worktree
+// in the folder every thread of the repository shares (worktreePath), and the ones added to it
+// (add_repo) go in its threadDir. A card's parts count by where they were made (Part.Home), so Restore
+// finds the same folder after Done removed the worktrees.
 func (c *Core) threadDir(row store.Thread) string {
-	if ps := loadParts(row); len(ps) > 1 {
-		for _, p := range ps {
-			if p.Worktree != "" && !p.InPlace {
-				return filepath.Dir(p.Worktree)
-			}
+	root := filepath.Join(c.worktreesDir(), "threads")
+	for _, p := range loadParts(row) {
+		if d, ok := threadsFolder(root, cmp.Or(p.Worktree, p.Home)); ok && !p.InPlace {
+			return d
 		}
 	}
-	return filepath.Join(c.worktreesDir(), "threads", git.Slug(row.Title)+"-"+row.ID[:6])
+	return filepath.Join(root, git.Slug(row.Title)+"-"+row.ID[:6])
+}
+
+// threadsFolder is the thread's folder under root (threads) that holds the worktree at path, if any.
+func threadsFolder(root, path string) (string, bool) {
+	if path == "" {
+		return "", false
+	}
+	d := filepath.Dir(path)
+	return d, filepath.Dir(d) == root
 }
 
 // partDirs are the folder names of a thread's repositories inside its threadDir: their names, made

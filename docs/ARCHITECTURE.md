@@ -455,7 +455,9 @@ briefer is told the folders were picked (`CardState.Picked`), fixes them with `a
 Once a card's worktrees are made, its repositories can still change: its leads add one the task turns out to need
 (`add_repo`) or take off one it doesn't (`remove_repo`; `cardfolders.go`). An added repository gets a
 worktree on the card's branch, from the latest commit of its default branch, in the card's
-`threadDir`. A removed one loses its worktree, its uncommitted edits committed first, and its branch
+`threadDir`: the `threads/<title>-<id>` folder that holds any of its worktrees (or their `Part.Home`),
+never the per-repository folder its first worktree may share with other threads, so a later rename
+adds the next one beside the others; the folder goes with the last worktree in it. A removed one loses its worktree, its uncommitted edits committed first, and its branch
 unless that has commits (`CardState.Kept`, so adding it back picks the branch up again). Neither
 touches the folder the card's sessions run in, a repository with an open pull request or the card's
 only one, and remove waits while the builder works. Claude keys a session by its folder, so a card's
