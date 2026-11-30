@@ -491,7 +491,9 @@ func (c *Core) runDir(row store.Thread, cwd string) (own, dir string, err error)
 		}
 		dir = filepath.Clean(cwd)
 		if row.Kind != store.KindOrchestrator {
-			if rel, err := filepath.Rel(root, dir); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			// A card's repositories added after it started (add_repo) are outside it, and its own too.
+			inside := slices.ContainsFunc(c.outsideDirs(row), func(d string) bool { return within(dir, d) })
+			if rel, err := filepath.Rel(root, dir); !inside && (err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
 				return "", "", fmt.Errorf("cwd must be inside your working directory, %s", root)
 			}
 		}

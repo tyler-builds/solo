@@ -36,16 +36,19 @@ Pick the one folder the task is about: the one whose code has to change. Pick mo
 
 // routeCard picks the folders of a card the user wrote without naming any: never none, unless Solo
 // knows no folder at all. attachments are the card's attachments, whose names the model reads too.
-func (c *Core) routeCard(ctx context.Context, prompt string, attachments []string) ([]string, error) {
+//
+// guessed says the folders are Solo's guess (by the small model, the names in the task or the latest
+// work), not ones the task @-mentions or the only one Solo knows.
+func (c *Core) routeCard(ctx context.Context, prompt string, attachments []string) (folders []string, guessed bool, err error) {
 	all := append(c.RepoPaths(), c.PlainFolders()...)
 	switch len(all) {
 	case 0:
-		return nil, errNoFolders
+		return nil, false, errNoFolders
 	case 1:
-		return all, nil
+		return all, false, nil
 	}
 	if named := MentionedFolders(prompt, all); len(named) > 0 {
-		return c.workable(ctx, named), nil
+		return c.workable(ctx, named), false, nil
 	}
 	recent := c.recentWork(all)
 	c.mu.Lock()
@@ -58,15 +61,15 @@ func (c *Core) routeCard(ctx context.Context, prompt string, attachments []strin
 			System: routeSystem, Prompt: routePrompt(prompt, attachments, all, recent)})
 		cancel()
 		if picked := parseRoute(text, all); err == nil && len(picked) > 0 {
-			return c.workable(ctx, picked), nil
+			return c.workable(ctx, picked), true, nil
 		} else if err != nil {
 			c.log.Warn("routing a card", "err", err)
 		}
 	}
 	if named := namedFolders(prompt, all); len(named) > 0 {
-		return c.workable(ctx, named), nil
+		return c.workable(ctx, named), true, nil
 	}
-	return []string{latestFolder(all, recent)}, nil
+	return []string{latestFolder(all, recent)}, true, nil
 }
 
 // workable makes picked folders ones a single thread can work in: a folder outside git, or a repository

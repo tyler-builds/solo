@@ -168,7 +168,7 @@ func TestLeadInstructions(t *testing.T) {
 	for _, tool := range cardTools(CardReviewer) {
 		names = append(names, tool.Name)
 	}
-	if strings.Join(names, ",") != "send_back,report,brief_builder,answer_builder" {
+	if strings.Join(names, ",") != "send_back,report,brief_builder,answer_builder,add_repo,remove_repo" {
 		t.Fatalf("reviewer tools %v", names)
 	}
 	for _, tool := range cardTools(CardBriefer) {
@@ -465,4 +465,299 @@ func TestDoneThreadReopensOnMessage(t *testing.T) {
 	if !v.DoneAt.IsZero() || v.Summary != "wrote more.txt" {
 		t.Fatalf("thread %s, done at %v, summary %q", v.Status, v.DoneAt, v.Summary)
 	}
+}
+
+// extraRepo makes another repository next to proj, with a commit on main, and has Solo find it.
+func extraRepo(t *testing.T, e *env, name string) string {
+	t.Helper()
+	r := filepath.Join(e.root, name)
+	os.MkdirAll(r, 0o755)
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"commit", "-q", "--allow-empty", "-m", "init"}} {
+		if _, err := git.Run(context.Background(), r, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.c.RescanRepos()
+	return r
+}
+
+// reviewedCard makes a card on proj and waits for its first review; it returns the card and its
+// reviewer.
+func reviewedCard(t *testing.T, e *env) (ThreadView, *thread) {
+	t.Helper()
+	v, err := e.c.CreateWorker(context.Background(), WorkerSpec{Repo: "proj", Title: "Hello", Prompt: "write hello.txt hi there", FromUser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = waitCard(t, e.c, v.ID, reviewed)
+	e.c.mu.Lock()
+	r := e.c.threads[v.Card.Reviewer]
+	e.c.mu.Unlock()
+	if r == nil {
+		t.Fatal("no reviewer")
+	}
+	return v, r
+}
+
+// where is where a card's sessions run: the builder's folder, and its reviewer's.
+func where(t *testing.T, e *env, builderID string, r *thread) (builder, lead string) {
+	t.Helper()
+	v, _ := e.c.Thread(builderID)
+	e.c.mu.Lock()
+	row := r.row
+	e.c.mu.Unlock()
+	return e.c.openParams(v.Thread).Cwd, e.c.leadParams(row).Cwd
+}
+
+// A card's lead adds a repository: the builder works in a worktree of it on the card's branch, hears
+// of it with its next brief, and the card's sessions stay where they were. Taking it off again removes
+// the worktree, and a branch with commits is kept, for adding it back.
+func TestCardAddAndRemoveRepo(t *testing.T) {
+	e := cardEnv(t)
+	ctx := context.Background()
+	lib := extraRepo(t, e, "lib")
+	v, r := reviewedCard(t, e)
+	bDir, lDir := where(t, e, v.ID, r)
+	if bDir != v.WorktreePath || lDir != bDir {
+		t.Fatalf("before: builder in %s, lead in %s, worktree %s", bDir, lDir, v.WorktreePath)
+	}
+
+	text, isErr := e.c.leadTool(r, toolAddRepo, json.RawMessage(`{"repo":"lib"}`))
+	if isErr {
+		t.Fatal(text)
+	}
+	v, _ = e.c.Thread(v.ID)
+	if len(v.Parts) != 2 || v.Parts[1].Repo != lib {
+		t.Fatalf("parts %+v", v.Parts)
+	}
+	added := v.Parts[1]
+	if added.Worktree != filepath.Join(e.c.threadDir(v.Thread), "lib") || !strings.Contains(text, added.Worktree) ||
+		!strings.Contains(text, "doesn't end your turn") {
+		t.Fatalf("added at %s, told %q", added.Worktree, text)
+	}
+	if git.CurrentBranch(ctx, added.Worktree) != v.Parts[0].Branch || added.BaseBranch != "main" || added.BaseCommit == "" {
+		t.Fatalf("added part %+v on branch %q", added.Part, git.CurrentBranch(ctx, added.Worktree))
+	}
+	if b, l := where(t, e, v.ID, r); b != bDir || l != lDir || v.Dir != bDir || e.c.sessionDir(v.Thread) != bDir {
+		t.Fatalf("after adding: builder in %s, lead in %s, view dir %s; want %s", b, l, v.Dir, bDir)
+	}
+	e.c.mu.Lock()
+	rrow := r.row
+	e.c.mu.Unlock()
+	lp := e.c.leadParams(rrow)
+	if bp := e.c.openParams(v.Thread); len(bp.AdditionalDirectories) != 1 || bp.AdditionalDirectories[0] != added.Worktree ||
+		len(lp.AdditionalDirectories) != 1 || lp.AdditionalDirectories[0] != added.Worktree {
+		t.Fatalf("additional directories: builder %v, lead %v", bp.AdditionalDirectories, lp.AdditionalDirectories)
+	}
+	if !strings.Contains(workerInstructions(v.Thread, ""), "- "+added.Worktree+": a worktree of "+lib) {
+		t.Fatalf("the builder's instructions don't list the added worktree:\n%s", workerInstructions(v.Thread, ""))
+	}
+	// Changes and Diff cover it.
+	if err := os.WriteFile(filepath.Join(added.Worktree, "lib.txt"), []byte("lib\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if fc, err := e.c.Changes(ctx, v.ID); err != nil || !slicesContainsPath(fc, "lib/lib.txt") {
+		t.Fatalf("changes %+v %v", fc, err)
+	}
+
+	// The builder's next brief starts with what changed, once.
+	e.c.leadDone(v.ID, leadReply{kind: "brief", body: "carry on"}, 0, nil)
+	v = waitCard(t, e.c, v.ID, func(v ThreadView) bool { return reviewed(v) && v.Card.Brief == "carry on" })
+	if v.Card.Folders != "" {
+		t.Fatalf("the note outlived the brief: %q", v.Card.Folders)
+	}
+	brief := lastUserText(t, e, v.ID)
+	if !strings.HasPrefix(brief, foldersNote+"- Added "+lib+": its worktree is "+added.Worktree+", on branch "+v.Parts[0].Branch) ||
+		!strings.HasSuffix(brief, "\n\ncarry on") {
+		t.Fatalf("the builder's brief:\n%s", brief)
+	}
+
+	// Taken off again, with a commit on its branch: the worktree goes, the branch stays.
+	if _, err := git.CommitAll(ctx, added.Worktree, "lib"); err != nil {
+		t.Fatal(err)
+	}
+	text, isErr = e.c.leadTool(r, toolRemoveRepo, json.RawMessage(`{"repo":"lib"}`))
+	if isErr || !strings.Contains(text, "is kept") {
+		t.Fatalf("remove: %q", text)
+	}
+	v, _ = e.c.Thread(v.ID)
+	if len(v.Parts) != 1 || e.c.sessionDir(v.Thread) != bDir || v.Dir != bDir {
+		t.Fatalf("after removing: parts %+v, session in %s", v.Parts, e.c.sessionDir(v.Thread))
+	}
+	if _, err := os.Stat(added.Worktree); !os.IsNotExist(err) {
+		t.Fatalf("the removed worktree is still there: %v", err)
+	}
+	if !git.BranchExists(ctx, lib, added.Branch) || len(v.Card.Kept) != 1 || !strings.Contains(v.Card.Folders, "- Removed "+lib) {
+		t.Fatalf("branch kept %v, card %+v", git.BranchExists(ctx, lib, added.Branch), v.Card)
+	}
+	// Added back, it picks the branch up again, with its commit.
+	if text, isErr = e.c.leadTool(r, toolAddRepo, json.RawMessage(`{"repo":"lib"}`)); isErr {
+		t.Fatal(text)
+	}
+	v, _ = e.c.Thread(v.ID)
+	if b, err := os.ReadFile(filepath.Join(v.Parts[1].Worktree, "lib.txt")); err != nil || string(b) != "lib\n" || len(v.Card.Kept) != 0 {
+		t.Fatalf("re-added: %q %v, kept %v", b, err, v.Card.Kept)
+	}
+	// Taken off with nothing of its own, its branch goes too.
+	dir := v.Parts[1].Worktree
+	if _, err := git.Run(ctx, dir, "reset", "-q", "--hard", v.Parts[1].BaseCommit); err != nil {
+		t.Fatal(err)
+	}
+	if text, isErr = e.c.leadTool(r, toolRemoveRepo, json.RawMessage(`{"repo":"lib"}`)); isErr || strings.Contains(text, "is kept") {
+		t.Fatalf("remove: %q", text)
+	}
+	if git.BranchExists(ctx, lib, added.Branch) {
+		t.Fatal("the branch of a repository with no commits of its own was kept")
+	}
+	if b, _ := where(t, e, v.ID, r); b != bDir {
+		t.Fatalf("the builder moved to %s", b)
+	}
+}
+
+// slicesContainsPath reports whether the changes include the path.
+func slicesContainsPath(fc []git.FileChange, path string) bool {
+	for _, f := range fc {
+		if f.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+// lastUserText is the last message the thread was sent.
+func lastUserText(t *testing.T, e *env, id string) string {
+	t.Helper()
+	items, _ := e.c.Items(context.Background(), id, 0)
+	var last UserData
+	for _, it := range items {
+		if it.Kind == ItemUser {
+			it.Decode(&last)
+		}
+	}
+	return last.Text
+}
+
+// What a lead can't do to a card's folders is refused, saying why, and none of it is the turn's call.
+func TestCardRepoRefusals(t *testing.T) {
+	e := cardEnv(t)
+	extraRepo(t, e, "lib")
+	plain := filepath.Join(e.root, "notes")
+	os.MkdirAll(plain, 0o755)
+	os.WriteFile(filepath.Join(plain, "a.md"), []byte("a"), 0o644)
+	e.c.RescanRepos()
+	v, r := reviewedCard(t, e)
+	call := func(name, args string) (string, bool) { return e.c.leadTool(r, name, json.RawMessage(args)) }
+	for _, c := range []struct{ name, args, want string }{
+		{toolRemoveRepo, `{"repo":"proj"}`, "only repository"},
+		{toolAddRepo, `{"repo":"nope"}`, "no repository named"},
+		{toolAddRepo, `{"repo":"proj"}`, "already on the card"},
+		{toolAddRepo, `{"repo":"notes"}`, "isn't in git"},
+		{toolAddRepo, `{"repo":" "}`, "repo is empty"},
+		{toolRemoveRepo, `{"repo":"lib"}`, "isn't on the card"},
+	} {
+		if text, isErr := call(c.name, c.args); !isErr || !strings.Contains(text, c.want) {
+			t.Errorf("%s %s: %q", c.name, c.args, text)
+		}
+	}
+	if text, isErr := call(toolAddRepo, `{"repo":"lib"}`); isErr {
+		t.Fatal(text)
+	}
+	if text, isErr := call(toolRemoveRepo, `{"repo":"proj"}`); !isErr || !strings.Contains(text, "sessions run in") {
+		t.Errorf("removing the session's folder: %q", text)
+	}
+	e.c.mu.Lock()
+	e.c.threads[v.ID].inTurn = true
+	e.c.mu.Unlock()
+	if text, isErr := call(toolRemoveRepo, `{"repo":"lib"}`); !isErr || !strings.Contains(text, "builder is working") {
+		t.Errorf("removing while the builder works: %q", text)
+	}
+	e.c.mu.Lock()
+	e.c.threads[v.ID].inTurn = false
+	e.c.mu.Unlock()
+	// The turn's one call is still to come.
+	if text, isErr := call(toolReport, `{"message":"Done.","need":"review"}`); isErr || !strings.HasPrefix(text, "Queued") {
+		t.Fatalf("report after the folder tools: %q", text)
+	}
+	// They work alongside it, too.
+	if text, isErr := call(toolRemoveRepo, `{"repo":"lib"}`); isErr {
+		t.Fatalf("remove after report: %q", text)
+	}
+	e.c.mu.Lock()
+	r.leadAction = nil
+	e.c.mu.Unlock()
+}
+
+// A card that gained a repository is marked done and restored: every worktree comes back where it was,
+// and its sessions run where they did.
+func TestGrownCardRestores(t *testing.T) {
+	e := cardEnv(t)
+	ctx := context.Background()
+	extraRepo(t, e, "lib")
+	v, r := reviewedCard(t, e)
+	bDir, lDir := where(t, e, v.ID, r)
+	if text, isErr := e.c.leadTool(r, toolAddRepo, json.RawMessage(`{"repo":"lib"}`)); isErr {
+		t.Fatal(text)
+	}
+	v, _ = e.c.Thread(v.ID)
+	paths := []string{v.Parts[0].Worktree, v.Parts[1].Worktree}
+	if err := e.c.Done(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range paths {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s outlived Done: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(e.c.threadDir(v.Thread)); !os.IsNotExist(err) {
+		t.Fatalf("the card's folder of worktrees outlived Done: %v", err)
+	}
+	if err := e.c.Restore(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = e.c.Thread(v.ID)
+	for i, p := range paths {
+		if v.Parts[i].Worktree != p {
+			t.Fatalf("part %d restored at %s, was %s", i, v.Parts[i].Worktree, p)
+		}
+		if _, err := os.Stat(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, l := where(t, e, v.ID, r); b != bDir || l != lDir {
+		t.Fatalf("restored: builder in %s, lead in %s; was %s, %s", b, l, bDir, lDir)
+	}
+}
+
+// A thread across repositories that isn't a card keeps its layout: its session in the folder that
+// holds their worktrees, and Restore puts them back there.
+func TestMultiRepoThreadLayout(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	extraRepo(t, e, "lib")
+	v, err := e.c.CreateWorker(ctx, WorkerSpec{Repos: []string{"proj", "lib"}, Title: "Both", Prompt: "write proj/a.txt hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = waitStatus(t, e.c, v.ID, StatusIdle)
+	dir := e.c.threadDir(v.Thread)
+	check := func(when string) {
+		t.Helper()
+		if e.c.sessionDir(v.Thread) != dir || v.Dir != dir || len(e.c.openParams(v.Thread).AdditionalDirectories) != 0 {
+			t.Fatalf("%s: session in %s, view dir %s, want %s", when, e.c.sessionDir(v.Thread), v.Dir, dir)
+		}
+		for i, name := range []string{"proj", "lib"} {
+			if v.Parts[i].Worktree != filepath.Join(dir, name) || v.Parts[i].Home != "" {
+				t.Fatalf("%s: part %+v", when, v.Parts[i].Part)
+			}
+		}
+	}
+	check("made")
+	if err := e.c.Done(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.c.Restore(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = e.c.Thread(v.ID)
+	check("restored")
 }

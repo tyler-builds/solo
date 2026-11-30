@@ -53,7 +53,7 @@ func TestRouteCardAsksTheModel(t *testing.T) {
 		return answer, nil
 	})
 	ctx := context.Background()
-	got, err := e.c.routeCard(ctx, "The signup form should send the new field to the endpoint", []string{"/x/0f8fad5b-d9cb-469f-a165-70867728950e-spec.pdf"})
+	got, _, err := e.c.routeCard(ctx, "The signup form should send the new field to the endpoint", []string{"/x/0f8fad5b-d9cb-469f-a165-70867728950e-spec.pdf"})
 	if err != nil || !slices.Equal(got, []string{e.dir("web"), e.dir("api")}) {
 		t.Fatalf("routed to %v, %v", got, err)
 	}
@@ -68,20 +68,20 @@ func TestRouteCardAsksTheModel(t *testing.T) {
 
 	// A folder outside git works alone, so it is left out of several.
 	answer = `{"folders": ["notes", "web"]}`
-	if got, _ := e.c.routeCard(ctx, "x", nil); !slices.Equal(got, []string{e.dir("web")}) {
+	if got, _, _ := e.c.routeCard(ctx, "x", nil); !slices.Equal(got, []string{e.dir("web")}) {
 		t.Fatalf("routed to %v", got)
 	}
 	// "@folder" says where without asking.
 	n := len(reqs)
-	if got, _ := e.c.routeCard(ctx, "Fix the login (@api, and @notes/).", nil); !slices.Equal(got, []string{e.dir("api")}) || len(reqs) != n {
+	if got, _, _ := e.c.routeCard(ctx, "Fix the login (@api, and @notes/).", nil); !slices.Equal(got, []string{e.dir("api")}) || len(reqs) != n {
 		t.Fatalf("routed to %v after %d requests", got, len(reqs)-n)
 	}
-	if got, _ := e.c.routeCard(ctx, "only @notes", nil); !slices.Equal(got, []string{e.dir("notes")}) {
+	if got, _, _ := e.c.routeCard(ctx, "only @notes", nil); !slices.Equal(got, []string{e.dir("notes")}) {
 		t.Fatalf("routed to %v", got)
 	}
 	// An answer that names nothing known falls back on the folder named in the task.
 	answer = "I'm not sure."
-	if got, _ := e.c.routeCard(ctx, "Bump the deps in API", nil); !slices.Equal(got, []string{e.dir("api")}) {
+	if got, _, _ := e.c.routeCard(ctx, "Bump the deps in API", nil); !slices.Equal(got, []string{e.dir("api")}) {
 		t.Fatalf("routed to %v", got)
 	}
 }
@@ -89,7 +89,7 @@ func TestRouteCardAsksTheModel(t *testing.T) {
 func TestRouteCardWithoutTheModel(t *testing.T) {
 	e := routeEnv(t, func(context.Context, SummarizeRequest) (string, error) { return "", errors.New("down") })
 	ctx := context.Background()
-	if got, _ := e.c.routeCard(ctx, "make the web app's header sticky", nil); !slices.Equal(got, []string{e.dir("web")}) {
+	if got, _, _ := e.c.routeCard(ctx, "make the web app's header sticky", nil); !slices.Equal(got, []string{e.dir("web")}) {
 		t.Fatalf("routed to %v", got)
 	}
 	// Nothing named: the folder of the latest work.
@@ -98,7 +98,7 @@ func TestRouteCardWithoutTheModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitStatus(t, e.c, v.ID, StatusIdle)
-	if got, _ := e.c.routeCard(ctx, "make it faster", nil); !slices.Equal(got, []string{e.dir("api")}) {
+	if got, _, _ := e.c.routeCard(ctx, "make it faster", nil); !slices.Equal(got, []string{e.dir("api")}) {
 		t.Fatalf("routed to %v", got)
 	}
 	// One folder known: that one.
@@ -106,20 +106,20 @@ func TestRouteCardWithoutTheModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.c.RescanRepos()
-	if got, _ := e.c.routeCard(ctx, "anything @web", nil); !slices.Equal(got, []string{e.dir("proj")}) {
+	if got, _, _ := e.c.routeCard(ctx, "anything @web", nil); !slices.Equal(got, []string{e.dir("proj")}) {
 		t.Fatalf("routed to %v", got)
 	}
 	if err := e.c.UpdateSettings(func(s *Settings) { s.Folders = nil }); err != nil {
 		t.Fatal(err)
 	}
 	e.c.RescanRepos()
-	if _, err := e.c.routeCard(ctx, "anything", nil); !errors.Is(err, errNoFolders) {
+	if _, _, err := e.c.routeCard(ctx, "anything", nil); !errors.Is(err, errNoFolders) {
 		t.Fatalf("no folders: %v", err)
 	}
 }
 
-// A card added without a folder goes where Solo picks, and its briefer is told so, with the other
-// folders, in case the pick is wrong.
+// A card added without a folder starts from Solo's guess, and its briefer is told it is only a guess,
+// with the other repositories, before anything is made; its brief makes the worktree.
 func TestCardWithoutAFolder(t *testing.T) {
 	e := routeEnv(t, func(_ context.Context, req SummarizeRequest) (string, error) {
 		if req.System == routeSystem {
@@ -147,7 +147,8 @@ func TestCardWithoutAFolder(t *testing.T) {
 			break
 		}
 	}
-	for _, want := range []string{"Solo picked " + e.dir("web"), e.dir("api"), "@<folder>"} {
+	for _, want := range []string{"Solo's guess is " + e.dir("web") + ", and it is only a guess", "- api: " + e.dir("api"),
+		"add_repo", "remove_repo", "worktrees are made when you brief"} {
 		if !strings.Contains(told.Text, want) {
 			t.Errorf("the briefer wasn't told %q:\n%s", want, told.Text)
 		}
