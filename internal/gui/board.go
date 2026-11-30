@@ -102,7 +102,16 @@ func checksFailing(th core.ThreadView) bool {
 	return slices.ContainsFunc(cardPRs(th), func(pr *forge.PR) bool { return pr.Checks == forge.ChecksFailing })
 }
 
+// checksPending reports whether checks are still running, or waiting to start, on one of a thread's
+// open pull requests.
+func checksPending(th core.ThreadView) bool {
+	return slices.ContainsFunc(cardPRs(th), func(pr *forge.PR) bool {
+		return pr.Checks == forge.ChecksPending || pr.Checks == forge.ChecksWaiting
+	})
+}
+
 // cardReason is why a card in Your turn or Landing is there, in a word or two, and the color it shows in.
+// A board card waiting on its checks says so, rather than that it is ready.
 func cardReason(ctx *ui.Context, th core.ThreadView, col string) (string, ui.Color) {
 	t := ctx.Theme()
 	info := ui.Hex(pal(t).info)
@@ -138,6 +147,8 @@ func cardReason(ctx *ui.Context, th core.ThreadView, col string) (string, ui.Col
 			return "Blocked", t.Danger
 		case checksFailing(th):
 			return "Checks failed", t.Danger
+		case checksPending(th):
+			return "Waiting for checks", t.Warning
 		case th.CanOpenPR || th.CanMerge || th.CanMergeLocal:
 			return "Ready to merge", t.Success
 		case th.Changed <= 0:
