@@ -74,6 +74,9 @@ type App struct {
 	panelAnim   *ui.Signal[float32] // 0 closed … 1 open
 	panelGoal   float32             // the size, in percent, the panel opens to
 	animStop    func()
+	boardSolo   *ui.Signal[bool]    // Solo's chat is slid out beside the board, for this session only (boardsolo.go)
+	soloAnim    *ui.Signal[float32] // the slide of Solo's chat beside the board: 0 shut … 1 out
+	soloStop    func()              // stops that slide
 	settings    *ui.Signal[bool]
 	usageOpen   *ui.Signal[bool] // the Usage page is open (usagepage.go)
 	confirm     *ui.Signal[*confirmation]
@@ -224,6 +227,8 @@ func New(b Backend) *App {
 		panelSize:       ui.NewSignal(ui.Percent(50)),
 		panelAnim:       ui.NewSignal[float32](0),
 		panelGoal:       50,
+		boardSolo:       ui.NewSignal(false),
+		soloAnim:        ui.NewSignal[float32](0),
 		settings:        ui.NewSignal(false),
 		usageOpen:       ui.NewSignal(false),
 		confirm:         ui.NewSignal[*confirmation](nil),
@@ -767,6 +772,7 @@ func (a *App) Root(ctx *ui.Context) ui.Element {
 		Child(ui.Component(a.lightboxDialog)).
 		Child(ui.Component(a.focusWatch)).
 		Child(ui.Component(a.threadsDrawer)).
+		Child(ui.Component(a.boardSoloDrawer)).
 		Child(palette).
 		Child(ui.Toaster().Key("toaster"))
 }
@@ -796,6 +802,9 @@ func (a *App) titleBar(ctx *ui.Context) ui.Element {
 	}
 	if u := a.updateButton(ctx); u != nil {
 		trailing = append(trailing, u)
+	}
+	if a.cfg.Get().Board {
+		trailing = append(trailing, ui.Component(a.boardSoloToggle))
 	}
 	trailing = append(trailing, a.viewToggle(ctx))
 	trailing = append(trailing, ui.IconButton(icons.Settings).Ghost().Small().Label("Settings").Tooltip("Settings").
@@ -841,7 +850,7 @@ func (a *App) compactBar(ctx *ui.Context) ui.Element {
 		title = title.
 			Child(brandMark(20)).
 			Child(ui.Text("Board").FontSize(14).Semibold().NoWrap())
-		trailing = append(trailing, a.viewToggle(ctx))
+		trailing = append(trailing, ui.Component(a.boardSoloToggle), a.viewToggle(ctx))
 	} else {
 		title = title.
 			Child(brandMark(20)).
@@ -973,9 +982,11 @@ func (a *App) center(ctx *ui.Context) ui.Element {
 		main = ui.Div().Column().Size(ui.Full, ui.Full).PaddingRight(space2).Child(orch)
 	}
 	if onBoard {
-		// The cards are the threads: no rail beside them. The todos and usage are in To do.
+		// The cards are the threads: no rail beside them. The todos and usage are in To do. Solo's chat,
+		// when slid out, is at the right, after an open thread.
 		return ui.Div().Row().Size(ui.Full, ui.Full).PaddingLeft(space2).
-			Child(ui.Div().Column().Grow(1).Basis(ui.Px(0)).MinWidth(ui.Px(0)).Height(ui.Full).Child(main))
+			Child(ui.Div().Column().Grow(1).Basis(ui.Px(0)).MinWidth(ui.Px(0)).Height(ui.Full).Child(main)).
+			Child(ui.Component(a.boardSoloPanel))
 	}
 	return ui.Div().Row().Size(ui.Full, ui.Full).
 		Child(ui.Div().Width(ui.Px(railW(ctx))).Height(ui.Full).Shrink(0).PaddingX(space2).PaddingBottom(space2).
@@ -1027,18 +1038,28 @@ func (a *App) closeThread() {
 	a.animatePanel(0, func() { a.openID.Set("") })
 }
 
-// animatePanel eases the panel open (to 1) or closed (to 0), then runs done. UI thread only.
+// animatePanel eases the thread panel open (to 1) or closed (to 0), then runs done. UI thread only.
 func (a *App) animatePanel(to float32, done func()) {
-	if a.animStop != nil {
-		a.animStop()
-		a.animStop = nil
-	}
-	from := a.panelAnim.Peek()
-	if from == to || a.post == nil {
-		a.panelAnim.Set(to)
+	a.ease(a.panelAnim, &a.animStop, to, func() {
 		if to == 1 {
 			a.panelSize.Set(ui.Percent(a.panelGoal))
 		}
+		if done != nil {
+			done()
+		}
+	})
+}
+
+// ease moves anim to to with an ease-out over a few frames, then runs done. stop holds the way to
+// stop the slide under way, so a new one for the same value replaces it. UI thread only.
+func (a *App) ease(anim *ui.Signal[float32], stop *func(), to float32, done func()) {
+	if *stop != nil {
+		(*stop)()
+		*stop = nil
+	}
+	from := anim.Peek()
+	if from == to || a.post == nil {
+		anim.Set(to)
 		if done != nil {
 			done()
 		}
@@ -1046,7 +1067,7 @@ func (a *App) animatePanel(to float32, done func()) {
 	}
 	const steps = 10
 	stopped := false
-	a.animStop = func() { stopped = true }
+	*stop = func() { stopped = true }
 	var step func(i int)
 	step = func(i int) {
 		if stopped {
@@ -1054,15 +1075,12 @@ func (a *App) animatePanel(to float32, done func()) {
 		}
 		p := float32(i) / steps
 		e := 1 - (1-p)*(1-p)*(1-p) // ease out
-		a.panelAnim.Set(from + (to-from)*e)
+		anim.Set(from + (to-from)*e)
 		if i < steps {
 			time.AfterFunc(16*time.Millisecond, func() { a.post(func() { step(i + 1) }) })
 			return
 		}
-		a.animStop = nil
-		if to == 1 {
-			a.panelSize.Set(ui.Percent(a.panelGoal))
-		}
+		*stop = nil
 		if done != nil {
 			done()
 		}

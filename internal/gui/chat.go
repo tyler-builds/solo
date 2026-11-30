@@ -2027,6 +2027,13 @@ func hiddenActions(built, action []bool, top bool) []int {
 // chatWidth estimates the width of Solo's conversation column.
 func (a *App) chatWidth(ctx *ui.Context) float32 {
 	w, _ := ctx.WindowSize()
+	if a.cfg.Get().Board {
+		// On the board, Solo's conversation is the chat slid out beside it, or a compact window's drawer.
+		if isCompact(ctx) {
+			return boardSoloDrawerWidth(w)
+		}
+		return boardSoloWidth(ctx) - space2
+	}
 	if isCompact(ctx) {
 		return w
 	}
