@@ -102,6 +102,24 @@ func TestBoardColumn(t *testing.T) {
 		v.Parts = []core.PartView{{Part: core.Part{PR: pr}}}
 		return v
 	}
+	needs := func(v core.ThreadView, need string) core.ThreadView {
+		v.Card = &core.CardState{Lead: "l", Phase: core.CardReview, Need: need}
+		return v
+	}
+	briefNeeds := func(v core.ThreadView, need string) core.ThreadView {
+		v.Brief = &core.Brief{Need: need}
+		return v
+	}
+	working := open(worker("o", core.StatusIdle), forge.ChecksPassing, true, false)
+	working.Card = &core.CardState{Lead: "l", Phase: core.CardBuilding}
+	// A card in two repositories: a pull request open in one, changes still to land in the other.
+	toLand := worker("t", core.StatusIdle)
+	toLand.Parts = []core.PartView{
+		{Part: core.Part{PR: &forge.PR{State: forge.StateOpen, Checks: forge.ChecksPassing, Mergeable: true}}, CanMerge: true},
+		{CanOpenPR: true, CanMergeLocal: true, Changed: 2},
+	}
+	toLand.CanOpenPR, toLand.CanMergeLocal, toLand.CanMerge = true, true, true
+	bothOpen := twoOpen(forge.ChecksPassing)
 	done := worker("d", core.StatusIdle)
 	done.DoneAt = time.Now()
 	cases := []struct {
@@ -119,8 +137,16 @@ func TestBoardColumn(t *testing.T) {
 		{"failed", worker("f", core.StatusFailed), false, colYou},
 		{"merging", worker("m", core.StatusIdle), true, colLanding},
 		{"checks running", open(worker("c", core.StatusIdle), forge.ChecksPending, false, true), false, colLanding},
-		{"checks passed, waits for Merge", open(worker("p", core.StatusIdle), forge.ChecksPassing, true, false), false, colYou},
+		{"checks passed, waits for Merge", open(worker("p", core.StatusIdle), forge.ChecksPassing, true, false), false, colLanding},
 		{"checks failed", open(worker("x", core.StatusIdle), forge.ChecksFailing, false, false), false, colYou},
+		{"open PR, failed", open(worker("y", core.StatusFailed), forge.ChecksPassing, true, false), false, colYou},
+		{"open PR, card needs input", needs(open(worker("n", core.StatusIdle), forge.ChecksPassing, true, false), core.BriefNeedInput), false, colYou},
+		{"open PR, card blocked", needs(open(worker("k", core.StatusIdle), forge.ChecksPassing, true, false), core.BriefNeedBlocked), false, colYou},
+		{"open PR, brief needs input", briefNeeds(open(worker("e", core.StatusIdle), forge.ChecksPassing, true, false), core.BriefNeedInput), false, colYou},
+		{"open PR, running", open(worker("u", core.StatusRunning), forge.ChecksPassing, true, false), false, colWorking},
+		{"open PR, card working", working, false, colWorking},
+		{"one repo's PR open, another to land", toLand, false, colYou},
+		{"PRs open in two repos, can merge", bothOpen, false, colLanding},
 		{"merged", worker("g", core.StatusMerged), false, colDone},
 		{"marked done", done, false, colDone},
 	}
@@ -128,6 +154,42 @@ func TestBoardColumn(t *testing.T) {
 		if got := boardColumn(c.v, c.busy); got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
+	}
+}
+
+// twoOpen is a card in two repositories with a pull request open in each, both able to merge once
+// their checks pass.
+func twoOpen(checks string) core.ThreadView {
+	v := worker("2", core.StatusIdle)
+	for range 2 {
+		pr := &forge.PR{State: forge.StateOpen, Checks: checks, Mergeable: checks == forge.ChecksPassing}
+		v.Parts = append(v.Parts, core.PartView{Part: core.Part{PR: pr}, CanMerge: pr.Mergeable})
+	}
+	v.CanMerge = checks == forge.ChecksPassing
+	return v
+}
+
+func TestReasonForSeveralRepos(t *testing.T) {
+	ready, pending := twoOpen(forge.ChecksPassing), twoOpen(forge.ChecksPassing)
+	pending.Parts[1].PR.Checks = forge.ChecksPending
+	// In Your turn while one repository's changes are still the user's to land.
+	toLand := twoOpen(forge.ChecksPassing)
+	toLand.Parts[1].PR, toLand.CanOpenPR, toLand.CanMergeLocal = nil, true, true
+	var got []string
+	u := uitest.New(t, func(ctx *ui.Context) ui.Element {
+		got = got[:0]
+		for _, v := range []core.ThreadView{ready, pending} {
+			r, _ := cardReason(ctx, v, colLanding)
+			got = append(got, r)
+		}
+		r, _ := cardReason(ctx, toLand, colYou)
+		got = append(got, r)
+		return ui.Div()
+	})
+	defer u.Close()
+	u.Settle()
+	if len(got) != 3 || got[0] != "Ready to merge" || got[1] != "Waiting for checks" || got[2] != "Ready to merge" {
+		t.Fatalf("%q", got)
 	}
 }
 
