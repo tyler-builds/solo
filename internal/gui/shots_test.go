@@ -480,6 +480,13 @@ func TestShots(t *testing.T) {
 		{"board-card", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("c3d4e5f6-forms") }},
 		{"board-card-input", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("d9a8b7c6-flaky") }},
 		{"board-card-working", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("a1f3c9d2-oauth") }},
+		// The settings card's builder on the model and effort the user named for it, not Settings'.
+		{"board-model", func(a *App, f *fakeBackend) { boardDemo(a, f); builderOn(a, f, "c3d4e5f6-forms", "fable", "high") }},
+		{"board-card-model", func(a *App, f *fakeBackend) {
+			boardDemo(a, f)
+			builderOn(a, f, "c3d4e5f6-forms", "fable", "high")
+			a.openCard("c3d4e5f6-forms")
+		}},
 		// A review written a line at a time, as reviewers do, with the builder's screenshots under it.
 		{"board-card-shots", func(a *App, f *fakeBackend) {
 			boardDemo(a, f)
@@ -868,6 +875,16 @@ func planningCard(a *App, f *fakeBackend, deferred bool) {
 			th.HasWorktree, th.Dir, th.WorktreePath, th.Branch = true, "/tmp/wt/"+th.ID, "/tmp/wt/"+th.ID, "solo/e1e2e3e4"
 			th.Parts = []core.PartView{{Part: core.Part{Repo: th.RepoPath, Worktree: th.WorktreePath, Branch: th.Branch,
 				BaseBranch: "main", BaseCommit: "abc123"}, Name: "docs"}}
+		}
+	}
+	a.setThreads(f.Threads())
+}
+
+// builderOn puts a thread on a model and effort, as a card's brief_builder does for one the user named.
+func builderOn(a *App, f *fakeBackend, id, model, effort string) {
+	for i := range f.threads {
+		if th := &f.threads[i]; th.ID == id {
+			th.Model, th.Effort = model, effort
 		}
 	}
 	a.setThreads(f.Threads())

@@ -85,3 +85,66 @@ func TestLiveCard(t *testing.T) {
 		t.Errorf("review %q", v.Card.Review)
 	}
 }
+
+// The briefer (Sonnet, low effort, to keep it cheap) tells a model for the card's work from one for a
+// subagent: the first puts the builder on it, the second goes into the brief. It stops once each builder
+// has its brief.
+//
+//	go test -tags live -run LiveCardModel ./internal/core/ -v
+func TestLiveCardModel(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "calc")
+	os.MkdirAll(repo, 0o755)
+	ctx := context.Background()
+	os.WriteFile(filepath.Join(repo, "calc.py"), []byte("def add(a, b):\n    return a - b\n"), 0o644)
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-q", "-m", "init"}} {
+		if _, err := git.Run(ctx, repo, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := New(Config{DataDir: t.TempDir(), Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.UpdateSettings(func(s *Settings) {
+		s.Folders = []string{root}
+		s.OrchestratorModel, s.WorkerModel = "sonnet", "haiku"
+		s.CardBriefModel, s.CardBriefEffort = "sonnet", "low"
+	})
+	own, err := c.CreateWorker(ctx, WorkerSpec{Repo: "calc", Title: "Fix add", FromUser: true,
+		Prompt: "add() in calc.py is broken, fix it. Do this one on sonnet with low effort."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := c.CreateWorker(ctx, WorkerSpec{Repo: "calc", Title: "Test add", FromUser: true,
+		Prompt: "add() in calc.py is broken, fix it, and use a Haiku Low subagent to write a unit test for it."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	briefed := func(id string) ThreadView {
+		deadline := time.Now().Add(4 * time.Minute)
+		for {
+			v, _ := c.Thread(id)
+			if v.Card != nil && v.Card.Brief != "" {
+				return v
+			}
+			if v.Card != nil && v.Card.Phase == CardReview {
+				t.Fatalf("no brief: %+v", v.Card)
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out: %+v", v.Card)
+			}
+			time.Sleep(time.Second)
+		}
+	}
+	o, s := briefed(own.ID), briefed(sub.ID)
+	t.Logf("own: builder on %s/%s, brief:\n%s", o.Model, o.Effort, o.Card.Brief)
+	t.Logf("subagent: builder on %s/%s, brief:\n%s", s.Model, s.Effort, s.Card.Brief)
+	if o.Model != "sonnet" || o.Effort != "low" {
+		t.Errorf("the card's own model: builder on %s/%s", o.Model, o.Effort)
+	}
+	if b := strings.ToLower(s.Card.Brief); s.Model != "haiku" || s.Effort != "" || !strings.Contains(b, "subagent") || !strings.Contains(b, "haiku") {
+		t.Errorf("a subagent's model: builder on %s/%s", s.Model, s.Effort)
+	}
+}

@@ -2,9 +2,10 @@
 
 package core
 
-// Board cards. A card the user adds is a builder (a worker, on the threads' model) that changes the code
-// in the card's worktree, and two leads (KindLead) that never do, each a session of its own on its own
-// model (Settings.CardModel):
+// Board cards. A card the user adds is a builder (a worker, on the threads' model unless the user named
+// one for the card: brief_builder's model and effort) that changes the code in the card's worktree,
+// and two leads (KindLead) that never do, each a session of its own on its own model
+// (Settings.CardModel):
 //
 //   - the briefer reads the code and turns the user's words into the builder's brief. It runs once (or
 //     until the first build, if it asks the user something first), so its context, often the largest,
@@ -243,6 +244,9 @@ func (c *Core) reviewSnapshot(builderID, folder, start string) string {
 // leadReply is what a lead's turn ended with: the action of its card tool call.
 type leadReply struct {
 	kind, need, body string // kind: brief, fix, answer or review
+	// model and effort put the builder on them before it hears body (brief_builder's, checked by
+	// CheckModel); empty leaves its own.
+	model, effort string
 }
 
 // leadFallback is the action of a lead turn that called no card tool: its reply, for the user.
@@ -271,9 +275,19 @@ func cardTools(role string) []agent.ToolSpec {
 			"properties": map[string]any{name: map[string]any{"type": "string", "description": desc}}})
 		return b
 	}
+	briefSchema, _ := json.Marshal(map[string]any{"type": "object", "required": []string{"instructions"},
+		"properties": map[string]any{
+			"instructions": map[string]any{"type": "string", "description": "The builder's instructions, complete on their own."},
+			"model": map[string]any{"type": "string", "description": "Only when the user asked for this card's work to run on a model: " +
+				strings.Join(ModelAliases, ", ") + ", or a model ID. Otherwise leave it out: the builder keeps its model."},
+			"effort": map[string]any{"type": "string", "enum": EffortLevels, "description": "Only when the user asked for an effort level for this card's work."},
+		}})
 	brief := agent.ToolSpec{Name: toolBrief,
-		Description: "Give the builder its instructions: what to change and why, where (files, functions), the conventions to follow, how to verify it, and what done means. The builder sees only this, never the user's words." + toolsRule,
-		InputSchema: text("instructions", "The builder's instructions, complete on their own.")}
+		Description: "Give the builder its instructions: what to change and why, where (files, functions), the conventions to follow, how to verify it, and what done means. The builder sees only this, never the user's words. " +
+			"When the user asks for the work itself on a model or effort (\"do this on Fable\", \"sonnet, low effort\", \"max effort on this\"), set model and/or effort: the builder runs on them. " +
+			"When they ask for a subagent on one (\"use a Fable high subagent for the tests\"), don't set them; tell the builder to run that part in a subagent (its Agent tool) with that model and effort. If it's unclear which they mean, it's the builder. " +
+			"Once the builder has worked, a new model rereads its whole context at that model's price: change it then only because the user just asked." + toolsRule,
+		InputSchema: briefSchema}
 	answer := agent.ToolSpec{Name: toolAnswer,
 		Description: "Answer the question the builder is waiting on." + toolsRule,
 		InputSchema: text("answer", "The answer, as the builder should read it.")}
@@ -288,7 +302,7 @@ func cardTools(role string) []agent.ToolSpec {
 		InputSchema: reportSchema}
 	if role == CardReviewer {
 		fix := agent.ToolSpec{Name: toolFix,
-			Description: fmt.Sprintf("Send the builder back to fix its work before the user sees it: what is wrong and what to do, as instructions it can act on. At most %d times since the user last spoke; after that, report instead.", cardMaxRounds) + toolsRule,
+			Description: fmt.Sprintf("Send the builder back to fix its work before the user sees it: what is wrong and what to do, as instructions it can act on, again naming any subagent model and effort the user asked for that part of the work. At most %d times since the user last spoke; after that, report instead.", cardMaxRounds) + toolsRule,
 			InputSchema: text("what_to_fix", "What is wrong and what to do about it.")}
 		return append([]agent.ToolSpec{fix, report, brief, answer}, folderTools()...)
 	}
@@ -308,9 +322,17 @@ func (c *Core) leadTool(t *thread, name string, args json.RawMessage) (string, b
 		Answer       string `json:"answer"`
 		Message      string `json:"message"`
 		Need         string `json:"need"`
+		Model        string `json:"model"`
+		Effort       string `json:"effort"`
 	}
 	if json.Unmarshal(args, &in) != nil {
 		return "The arguments aren't valid JSON.", true
+	}
+	if name == toolBrief {
+		var err error
+		if in.Model, in.Effort, err = CheckModel(in.Model, in.Effort); err != nil {
+			return err.Error() + ". Nothing was queued: call brief_builder again.", true
+		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -331,7 +353,7 @@ func (c *Core) leadTool(t *thread, name string, args json.RawMessage) (string, b
 	}
 	switch name {
 	case toolBrief:
-		r = leadReply{kind: "brief", body: in.Instructions}
+		r = leadReply{kind: "brief", body: in.Instructions, model: in.Model, effort: in.Effort}
 	case toolFix:
 		if lc.Role != CardReviewer {
 			return "Only the reviewer sends the builder back.", true
@@ -339,7 +361,8 @@ func (c *Core) leadTool(t *thread, name string, args json.RawMessage) (string, b
 		if cs.Rounds >= cardMaxRounds {
 			return fmt.Sprintf("You have sent it back %d times since the user last spoke. Call report instead, saying what is still open.", cs.Rounds), true
 		}
-		r = leadReply{kind: "fix", body: in.WhatToFix}
+		// From brief_builder, with the model the user asked for (send_back has none).
+		r = leadReply{kind: "fix", body: in.WhatToFix, model: in.Model, effort: in.Effort}
 	case toolAnswer:
 		waiting := false
 		for _, qs := range b.askQs {
@@ -758,6 +781,10 @@ func (c *Core) leadDone(builderID string, r leadReply, rounds int, pending *Pend
 	}
 	switch r.kind {
 	case "answer", "brief":
+		if err := c.setBuilderModel(builderID, r); err != nil {
+			c.cardFail(builderID, "Solo couldn't change the builder's model: "+err.Error())
+			return
+		}
 		if pending != nil {
 			answers := map[string]string{}
 			for _, q := range pending.Questions {
@@ -804,6 +831,10 @@ func (c *Core) leadDone(builderID string, r leadReply, rounds int, pending *Pend
 			})
 			return
 		}
+		if err := c.setBuilderModel(builderID, r); err != nil {
+			c.cardFail(builderID, "Solo couldn't change the builder's model: "+err.Error())
+			return
+		}
 		c.updateCard(builderID, func(cs *CardState) { cs.Rounds++ })
 		c.toBuilder(builderID, r.body, nil)
 	default:
@@ -814,6 +845,24 @@ func (c *Core) leadDone(builderID string, r leadReply, rounds int, pending *Pend
 			cs.Phase, cs.Need, cs.Review, cs.ReviewAt = CardReview, r.need, r.body, now()
 		})
 	}
+}
+
+// setBuilderModel puts the builder on the model and effort a lead's brief named, if any, before the brief
+// reaches it. Before its first turn that only changes its row, so its session starts on them; later it
+// changes them as SetThreadModel does, the session resuming with its context.
+func (c *Core) setBuilderModel(builderID string, r leadReply) error {
+	if r.model == "" && r.effort == "" {
+		return nil
+	}
+	effort := r.effort
+	c.mu.Lock()
+	if b := c.threads[builderID]; b != nil && effort == "" {
+		effort = b.row.Effort // a model alone keeps the effort
+	}
+	c.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return c.SetThreadModel(ctx, builderID, r.model, effort)
 }
 
 // cardBuilderAsked hands a question the builder asked to the lead, which answers it if it can.
