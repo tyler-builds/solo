@@ -522,11 +522,7 @@ func (a *App) panelWidth(ctx *ui.Context) float32 {
 	if l := a.panelSize.Get(); l.Unit == ui.Px(0).Unit {
 		return l.Value
 	}
-	// The split's length is the window less the rail, and on the board less Solo's chat when it is
-	// out; the pane's padding takes space2 of it.
-	if a.cfg.Get().Board && a.boardSolo.Get() {
-		w -= boardSoloWidth(ctx)
-	}
+	// The split's length is the window less the rail; the pane's padding takes space2 of it.
 	return (w-railW(ctx)-space2)*a.panelGoal/100 - space2
 }
 

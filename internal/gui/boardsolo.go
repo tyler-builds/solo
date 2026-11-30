@@ -1,16 +1,15 @@
 package gui
 
 import (
-	"github.com/tyler-builds/jamb/access"
 	"github.com/tyler-builds/jamb/icons"
-	"github.com/tyler-builds/jamb/input"
 	"github.com/tyler-builds/jamb/ui"
 
 	"github.com/tyler-builds/solo/internal/core"
 )
 
-// boardSoloToggle is the title bar's button, on the board, that slides Solo's chat out beside the
-// board and back. While the chat is shut and Solo waits for the user's answer, a dot on it says so.
+// boardSoloToggle is the title bar's button, on the board, that opens Solo's chat in the thread
+// panel's place and closes it. While the chat is shut and Solo waits for the user's answer, a dot on it
+// says so.
 func (a *App) boardSoloToggle(ctx *ui.Context) ui.Element {
 	t := ctx.Theme()
 	open := a.boardSolo.Get()
@@ -44,81 +43,71 @@ func (a *App) boardSoloToggle(ctx *ui.Context) ui.Element {
 	return wrap
 }
 
-// setBoardSolo slides Solo's chat out beside the board (on) or back (off). Opened, it takes the
-// keyboard to Solo's composer, except on a touch screen, where that would raise the keyboard unasked.
+// setBoardSolo opens Solo's chat on the board (on) or closes it (off). In a wide window it takes the
+// thread panel's place: it replaces an open thread there without a slide, or slides in as a thread
+// does, and slides back out when closed. In a compact window it is a drawer, and an open thread closes.
+// Opened, it takes the keyboard to Solo's composer, except on a touch screen, where that would raise
+// the keyboard unasked.
 func (a *App) setBoardSolo(on bool) {
-	a.boardSolo.Set(on)
 	if on {
-		a.ease(a.soloAnim, &a.soloStop, 1, nil)
-		if !a.Touch {
-			a.orchFocus.Focus()
+		a.openID.Set("") // one or the other: the chat replaces the thread
+		a.boardSolo.Set(true)
+		focus := func() {
+			if !a.Touch {
+				a.orchFocus.Focus()
+			}
+		}
+		if a.compact {
+			a.snapPanel(1) // the drawer has its own slide; the panel is ready if the window widens
+			focus()
+		} else {
+			// The panel is built anew when its slide ends, so the composer is focused then.
+			a.animatePanel(1, focus)
 		}
 		return
 	}
-	if a.compact {
-		// The drawer goes at once; it has its own way out.
-		a.resetBoardSolo()
+	if a.compact || a.openID.Peek() != "" {
+		a.boardSolo.Set(false)
+		if a.openID.Peek() == "" {
+			a.snapPanel(0)
+		}
 		return
 	}
-	a.ease(a.soloAnim, &a.soloStop, 0, nil)
+	a.animatePanel(0, func() { a.boardSolo.Set(false) })
 }
 
-// resetBoardSolo shuts Solo's chat beside the board at once, with no animation.
+// resetBoardSolo closes Solo's chat on the board at once, with no slide, and the panel with it unless
+// a thread is in it.
 func (a *App) resetBoardSolo() {
-	if a.soloStop != nil {
-		a.soloStop()
-		a.soloStop = nil
-	}
-	a.soloAnim.Set(0)
 	a.boardSolo.Set(false)
+	if a.openID.Peek() == "" {
+		a.snapPanel(0)
+	}
 }
 
-// boardSoloWidth is the width of Solo's panel beside the board, its padding included: a fixed width
-// that leaves the board most of the window.
-func boardSoloWidth(ctx *ui.Context) float32 {
-	w, _ := ctx.WindowSize()
-	return min(440, max(340, w*0.32))
+// boardWatch follows the board's switch (reading it re-runs this when it changes) and draws nothing.
+// Switched off, it closes Solo's chat, so the next board starts without it; switched on, it closes the
+// merge pill's list, which the board doesn't show. Both after the render, as a render sets no signals.
+func (a *App) boardWatch(ctx *ui.Context) ui.Element {
+	if a.cfg.Get().Board {
+		if a.pillOpen.Peek() {
+			ctx.Post(func() { a.pillOpen.Set(false) })
+		}
+	} else if a.boardSolo.Peek() {
+		ctx.Post(a.resetBoardSolo)
+	}
+	return ui.Div()
 }
 
 // boardSoloDrawerWidth is the width of the drawer that holds Solo's chat over a compact window's
 // board, for a window w wide: a strip of the board stays in view beside it.
 func boardSoloDrawerWidth(w float32) float32 { return min(420, w-44) }
 
-// boardSoloPanel is Solo's chat at the right of the board in a wide window, or nil while it is shut.
-// It slides in from the window's right edge: its box grows while the chat inside keeps its final
-// width, clipped, so the text doesn't reflow, and fades in as it arrives.
-func (a *App) boardSoloPanel(ctx *ui.Context) ui.Element {
-	anim := a.soloAnim.Get()
-	if anim <= 0 {
-		return nil
-	}
-	w := boardSoloWidth(ctx)
-	panel := ui.Div().Column().Width(ui.Px(w)).Height(ui.Full).Shrink(0).Opacity(anim).
-		PaddingBottom(space2).PaddingRight(space2).
-		OnKeyDown(func(e *ui.KeyEvent) {
-			if e.Key == input.KeyEscape {
-				e.StopPropagation()
-				a.setBoardSolo(false)
-			}
-		}).
-		Child(inset(ctx, ui.Component(a.orchestratorView)))
-	return ui.Div().Width(ui.Px(w * anim)).Height(ui.Full).Shrink(0).ClipContent().
-		Role(access.RoleGroup).Label("Solo").Key("board-solo").
-		Child(panel)
-}
-
-// boardSoloDrawer is Solo's chat over the board in a compact window: a drawer from the right, which
-// has no room beside the board for it. It is nil unless the board is on and the chat open. With the
-// board switched off, it also shuts the chat, so the next board starts without it: after the render,
-// as a render sets no signals.
+// boardSoloDrawer is Solo's chat over the board in a compact window: a drawer from the right, as
+// such a window has no room for the thread panel beside the board. It is nil unless the board is on
+// and the chat open.
 func (a *App) boardSoloDrawer(ctx *ui.Context) ui.Element {
-	if !a.cfg.Get().Board {
-		if a.boardSolo.Peek() || a.soloAnim.Peek() > 0 {
-			ctx.Post(a.resetBoardSolo)
-		}
-		return nil
-	}
-	if !a.boardSolo.Get() || !isCompact(ctx) {
+	if !a.cfg.Get().Board || !a.boardSolo.Get() || !isCompact(ctx) {
 		return nil
 	}
 	t := ctx.Theme()

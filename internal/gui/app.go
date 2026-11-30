@@ -74,9 +74,7 @@ type App struct {
 	panelAnim   *ui.Signal[float32] // 0 closed … 1 open
 	panelGoal   float32             // the size, in percent, the panel opens to
 	animStop    func()
-	boardSolo   *ui.Signal[bool]    // Solo's chat is slid out beside the board, for this session only (boardsolo.go)
-	soloAnim    *ui.Signal[float32] // the slide of Solo's chat beside the board: 0 shut … 1 out
-	soloStop    func()              // stops that slide
+	boardSolo   *ui.Signal[bool] // on the board, the panel holds Solo's chat, for this session only (boardsolo.go)
 	settings    *ui.Signal[bool]
 	usageOpen   *ui.Signal[bool] // the Usage page is open (usagepage.go)
 	confirm     *ui.Signal[*confirmation]
@@ -228,7 +226,6 @@ func New(b Backend) *App {
 		panelAnim:       ui.NewSignal[float32](0),
 		panelGoal:       50,
 		boardSolo:       ui.NewSignal(false),
-		soloAnim:        ui.NewSignal[float32](0),
 		settings:        ui.NewSignal(false),
 		usageOpen:       ui.NewSignal(false),
 		confirm:         ui.NewSignal[*confirmation](nil),
@@ -773,6 +770,7 @@ func (a *App) Root(ctx *ui.Context) ui.Element {
 		Child(ui.Component(a.focusWatch)).
 		Child(ui.Component(a.threadsDrawer)).
 		Child(ui.Component(a.boardSoloDrawer)).
+		Child(ui.Component(a.boardWatch)).
 		Child(palette).
 		Child(ui.Toaster().Key("toaster"))
 }
@@ -937,15 +935,23 @@ func (a *App) center(ctx *ui.Context) ui.Element {
 		Child(inset(ctx, view))
 	anim := a.panelAnim.Get()
 	var main ui.Element = orch
-	if anim > 0 && a.openID.Get() != "" {
+	// On the board the panel holds Solo's chat or a thread, one at a time.
+	solo := onBoard && a.boardSolo.Get()
+	if anim > 0 && (a.openID.Get() != "" || solo) {
+		var held ui.Element = ui.Component(a.threadPanel)
+		shut, label := a.closeThread, "Thread"
+		if solo {
+			held = ui.Div().Column().Size(ui.Full, ui.Full).Key("board-solo").Child(ui.Component(a.orchestratorView))
+			shut, label = func() { a.setBoardSolo(false) }, "Solo"
+		}
 		panel := ui.Div().Column().Size(ui.Full, ui.Full).PaddingBottom(space2).PaddingRight(space2).
 			OnKeyDown(func(e *ui.KeyEvent) {
 				if e.Key == input.KeyEscape {
 					e.StopPropagation()
-					a.closeThread()
+					shut()
 				}
 			}).
-			Child(inset(ctx, ui.Component(a.threadPanel)))
+			Child(inset(ctx, held))
 		var content ui.Element = panel
 		pane := ui.Pane(nil)
 		if anim >= 1 {
@@ -958,20 +964,14 @@ func (a *App) center(ctx *ui.Context) ui.Element {
 				Child(ui.Div().Column().Width(ui.Px(final)).Height(ui.Full).Shrink(0).Opacity(anim).Child(panel))
 			pane = ui.Pane(content).Size(ui.Percent(a.panelGoal * anim)).Min(ui.Px(0)).Max(ui.Percent(75))
 		}
-		pane = pane.Key("thread").Label("Thread")
+		pane = pane.Key("thread").Label(label)
 		thin := ui.Style{Width: ui.Px(space2), Background: t.Panel}
 		mainLabel := "Solo"
 		if onBoard {
 			mainLabel = "Board"
 		}
-		// Beside Solo's chat the board makes do with a column's width, so a narrow window still has
-		// room for the thread's own minimum; it scrolls sideways to the rest.
-		mainMin := float32(340)
-		if onBoard && a.soloAnim.Get() > 0 {
-			mainMin = boardColMin
-		}
 		main = ui.Split(
-			ui.Pane(orch).Min(ui.Px(mainMin)).Key("orch").Label(mainLabel),
+			ui.Pane(orch).Min(ui.Px(340)).Key("orch").Label(mainLabel),
 			pane,
 		).Grip(map[bool]ui.SplitGrip{true: ui.SplitGripOnHover, false: ui.SplitGripHidden}[anim >= 1]).
 			Styles(ui.SplitStyle{
@@ -988,11 +988,9 @@ func (a *App) center(ctx *ui.Context) ui.Element {
 		main = ui.Div().Column().Size(ui.Full, ui.Full).PaddingRight(space2).Child(orch)
 	}
 	if onBoard {
-		// The cards are the threads: no rail beside them. The todos and usage are in To do. Solo's chat,
-		// when slid out, is at the right, after an open thread.
+		// The cards are the threads: no rail beside them. The todos and usage are in To do.
 		return ui.Div().Row().Size(ui.Full, ui.Full).PaddingLeft(space2).
-			Child(ui.Div().Column().Grow(1).Basis(ui.Px(0)).MinWidth(ui.Px(0)).Height(ui.Full).Child(main)).
-			Child(ui.Component(a.boardSoloPanel))
+			Child(ui.Div().Column().Grow(1).Basis(ui.Px(0)).MinWidth(ui.Px(0)).Height(ui.Full).Child(main))
 	}
 	return ui.Div().Row().Size(ui.Full, ui.Full).
 		Child(ui.Div().Width(ui.Px(railW(ctx))).Height(ui.Full).Shrink(0).PaddingX(space2).PaddingBottom(space2).
@@ -1023,7 +1021,8 @@ func (a *App) compactCenter(ctx *ui.Context) ui.Element {
 
 // openThread shows a thread beside the orchestrator, on a tab ("conversation" or "changes").
 func (a *App) openThread(id, tab string) {
-	a.drawer.Set(false) // a compact window's drawer gives way to the thread
+	a.drawer.Set(false)    // a compact window's drawer gives way to the thread
+	a.boardSolo.Set(false) // and so does Solo's chat on the board, which the thread replaces
 	a.openTab.Set(tab)
 	a.openID.Set(id)
 	a.animatePanel(1, nil)
@@ -1033,39 +1032,34 @@ func (a *App) openThread(id, tab string) {
 // covered the window, and has nowhere to slide to.
 func (a *App) closeThread() {
 	if a.compact {
-		if a.animStop != nil {
-			a.animStop()
-			a.animStop = nil
-		}
-		a.panelAnim.Set(0)
+		a.snapPanel(0)
 		a.openID.Set("")
 		return
 	}
 	a.animatePanel(0, func() { a.openID.Set("") })
 }
 
-// animatePanel eases the thread panel open (to 1) or closed (to 0), then runs done. UI thread only.
+// snapPanel opens the panel (to 1) or closes it (to 0) at once, stopping any slide. UI thread only.
+func (a *App) snapPanel(to float32) {
+	if a.animStop != nil {
+		a.animStop()
+		a.animStop = nil
+	}
+	a.panelAnim.Set(to)
+}
+
+// animatePanel eases the panel open (to 1) or closed (to 0), then runs done. UI thread only.
 func (a *App) animatePanel(to float32, done func()) {
-	a.ease(a.panelAnim, &a.animStop, to, func() {
+	if a.animStop != nil {
+		a.animStop()
+		a.animStop = nil
+	}
+	from := a.panelAnim.Peek()
+	if from == to || a.post == nil {
+		a.panelAnim.Set(to)
 		if to == 1 {
 			a.panelSize.Set(ui.Percent(a.panelGoal))
 		}
-		if done != nil {
-			done()
-		}
-	})
-}
-
-// ease moves anim to to with an ease-out over a few frames, then runs done. stop holds the way to
-// stop the slide under way, so a new one for the same value replaces it. UI thread only.
-func (a *App) ease(anim *ui.Signal[float32], stop *func(), to float32, done func()) {
-	if *stop != nil {
-		(*stop)()
-		*stop = nil
-	}
-	from := anim.Peek()
-	if from == to || a.post == nil {
-		anim.Set(to)
 		if done != nil {
 			done()
 		}
@@ -1073,7 +1067,7 @@ func (a *App) ease(anim *ui.Signal[float32], stop *func(), to float32, done func
 	}
 	const steps = 10
 	stopped := false
-	*stop = func() { stopped = true }
+	a.animStop = func() { stopped = true }
 	var step func(i int)
 	step = func(i int) {
 		if stopped {
@@ -1081,12 +1075,15 @@ func (a *App) ease(anim *ui.Signal[float32], stop *func(), to float32, done func
 		}
 		p := float32(i) / steps
 		e := 1 - (1-p)*(1-p)*(1-p) // ease out
-		anim.Set(from + (to-from)*e)
+		a.panelAnim.Set(from + (to-from)*e)
 		if i < steps {
 			time.AfterFunc(16*time.Millisecond, func() { a.post(func() { step(i + 1) }) })
 			return
 		}
-		*stop = nil
+		a.animStop = nil
+		if to == 1 {
+			a.panelSize.Set(ui.Percent(a.panelGoal))
+		}
 		if done != nil {
 			done()
 		}

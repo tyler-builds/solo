@@ -413,11 +413,13 @@ Landing (merging, resolving conflicts, a pull request waiting on checks or auto-
 or a card at a time, `BoardClearedCards`; History keeps them all). The column comes from the thread's state, so the agents move the
 cards.
 
-Solo's chat is still a click away on the board (`gui/boardsolo.go`): the title bar's chat button slides
-it out at the right, after any open thread, with the board still in view and usable beside it. The
-button slides it back, and so does Escape while the focus is in the panel but not in a text field (in
-the composer, Escape only lets go of the keyboard). A compact window opens it in a drawer from the right instead. It is
-open for the session only, and closes when the board is switched off.
+Solo's chat is still a click away on the board (`gui/boardsolo.go`): the title bar's chat button opens
+it in the thread panel's place, at the same size, with the board still in view and usable beside it.
+The panel holds one or the other: opening a thread replaces the chat, and opening the chat closes the
+thread. The button slides it back, and so does Escape while the focus is in the panel but not in a text
+field (in the composer, Escape only lets go of the keyboard). A compact window opens it in a drawer from
+the right instead. It is open for the session only, and closes when the board is switched off. The
+chat has no merge pill on the board, whose Landing and Your turn columns show those cards already.
 
 The user doesn't pick a card's folders: `CreateWorker` with `FromUser` and no repository has Solo
 pick them (`routeCard`), one or several, as Solo would for a thread. The folders the task @-mentions

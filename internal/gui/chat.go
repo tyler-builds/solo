@@ -52,7 +52,9 @@ func (a *App) orchestratorView(ctx *ui.Context) ui.Element {
 	}
 	return ui.Div().Column().Grow(1).MinHeight(ui.Px(0)).
 		// The merge cards still waiting, kept in view at the top right whatever the scroll (mergepill.go).
-		Child(ui.Div().Column().Grow(1).MinHeight(ui.Px(0)).Child(body).Child(ui.Component(a.mergePill))).
+		// The board has them in its columns already.
+		Child(ui.Div().Column().Grow(1).MinHeight(ui.Px(0)).Child(body).
+			Child(ui.If(!a.cfg.Get().Board, ui.Component(a.mergePill)))).
 		Child(ui.Div().Column().Align(ui.Center).PaddingX(gutter(ctx)).PaddingBottom(gutter(ctx) - space2).Shrink(0).
 			Child(ui.Div().Column().Gap(space2).Width(ui.Full).MaxWidth(ui.Px(chatMaxWidth)).
 				// A component of its own: what it reads re-renders it, not the conversation.
@@ -2031,11 +2033,11 @@ func hiddenActions(built, action []bool, top bool) []int {
 func (a *App) chatWidth(ctx *ui.Context) float32 {
 	w, _ := ctx.WindowSize()
 	if a.cfg.Get().Board {
-		// On the board, Solo's conversation is the chat slid out beside it, or a compact window's drawer.
+		// On the board, Solo's conversation is in the thread panel's place, or a compact window's drawer.
 		if isCompact(ctx) {
 			return boardSoloDrawerWidth(w)
 		}
-		return boardSoloWidth(ctx) - space2
+		return a.panelWidth(ctx)
 	}
 	if isCompact(ctx) {
 		return w
