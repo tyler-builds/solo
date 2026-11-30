@@ -408,8 +408,10 @@ Settings › `board` (the title bar's switch) shows the workers as cards in plac
 chat: To do (the new-task box, a quiet line until it is used, which takes the task as the user would
 tell Solo, with pasted or dropped images and files; then cards starting; and at its foot, since there
 is no rail, the todos Solo keeps, each of which Start adds as a card linked to it, and the usage limits),
-Working, Your turn (the chip says why: needs input, blocked, ready to merge, answered, failed checks),
-Landing (merging, resolving conflicts, a pull request waiting on checks or auto-merge) and Done
+Working, Your turn (the chip says why: a question, needs input, blocked, failed, failed checks, or work
+only the user can land, ready to merge here or to open a pull request; answered), Landing (anything with
+an open pull request or a merge under way, until it merges: merging, resolving conflicts, a pull request
+waiting on checks, review or auto-merge, a pull request ready to merge) and Done
 (finished in the last three days, less what the user cleared: the whole column, `Settings.BoardClearedAt`,
 or a card at a time, `BoardClearedCards`; History keeps them all). The column comes from the thread's state, so the agents move the
 cards.
