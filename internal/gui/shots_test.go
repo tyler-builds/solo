@@ -493,6 +493,8 @@ func TestShots(t *testing.T) {
 			a.setThreads(f.Threads())
 			a.openCard("c3d4e5f6-forms")
 		}},
+		// A card with a PR open in each of three repositories, one still running its checks.
+		{"board-card-pr", func(a *App, f *fakeBackend) { prCardDemo(a, f); a.openCard(prCardID) }},
 		{"board-card-history", func(a *App, f *fakeBackend) { boardDemo(a, f); a.openCard("c3d4e5f6-forms"); a.cardTab.Set("history") }},
 		// A card planning in the folder the user named: its worktree is made before the briefer reads.
 		{"board-card-planning", func(a *App, f *fakeBackend) { planningCard(a, f, false); a.openCard("e1e2e3e4-readme") }},

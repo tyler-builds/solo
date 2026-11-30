@@ -164,7 +164,7 @@ func (a *App) pillRow(ctx *ui.Context, th core.ThreadView, w float32) ui.Element
 		Role(access.RoleStaticText).Label(st.text).
 		Child(ui.Icon(st.icon).Size(14).Color(st.color))
 	where := ui.Div().Row().Align(ui.Center).Gap(4).Shrink(0)
-	if pr := a.pillPRs(ctx, th); pr != nil {
+	if pr := prLinks(ctx, th, "merge-pill"); pr != nil {
 		where = where.Child(pr)
 	}
 	where = where.Child(ui.Div().Tooltip(st.tip).Child(ui.Text(st.text).FontSize(12).TextColor(st.color).NoWrap()))
@@ -249,9 +249,10 @@ func nounOf(th core.ThreadView) string {
 	return th.Forge.Noun()
 }
 
-// pillPRs opens the thread's pull request ("#61"), or with several, a menu of them ("3 PRs"). nil
+// prLinks opens the thread's pull request ("#61 ↗"), or with several, a menu of them ("3 PRs ▾"),
+// one per repository. key starts its elements' keys, so two surfaces can show them at once. nil
 // before one is open.
-func (a *App) pillPRs(ctx *ui.Context, th core.ThreadView) ui.Element {
+func prLinks(ctx *ui.Context, th core.ThreadView, key string) ui.Element {
 	t := ctx.Theme()
 	type link struct{ name, url string }
 	var links []link
@@ -274,14 +275,14 @@ func (a *App) pillPRs(ctx *ui.Context, th core.ThreadView) ui.Element {
 		url, tip := links[0].url, "Open "+links[0].name+" in your browser"
 		info := ui.Hex(pal(t).info)
 		return ui.Div().Row().Align(ui.Center).Gap(3).PaddingX(6).Height(ui.Px(22)).Radius(radiusS).Shrink(0).
-			Cursor(ui.CursorPointer).Hover(ui.Style{Background: t.SurfaceHover}).Key("merge-pill-pr-" + th.ID).
+			Cursor(ui.CursorPointer).Hover(ui.Style{Background: t.SurfaceHover}).Key(key + "-pr-" + th.ID).
 			Role(access.RoleLink).Label(tip).Tooltip(tip).TabIndex(0).
 			OnClick(func() { _ = openURL(ctx, url) }).
 			Child(ui.Text(links[0].name).FontSize(12).Medium().TextColor(info).NoWrap()).
 			Child(ui.Icon(icons.ArrowUpRight).Size(12).Color(info))
 	}
 	trigger := ui.Button(fmt.Sprintf("%d %ss", len(links), nounOf(th))).IconEnd(icons.ChevronDown).Ghost().Small().
-		Key("merge-pill-prs-" + th.ID).Tooltip("Open one in your browser")
+		Key(key + "-prs-" + th.ID).Tooltip("Open one in your browser")
 	return ui.DropdownMenu(trigger, func() []ui.MenuItem {
 		var items []ui.MenuItem
 		for _, l := range links {
