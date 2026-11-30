@@ -219,7 +219,7 @@ func (a *App) cardOutcome(ctx *ui.Context, th core.ThreadView) ui.Element {
 		if cs.Review != "" {
 			box = box.Child(ui.Div().Column().Gap(space1).PaddingTop(space2).BorderEdges(ui.Edges{Top: 1}, t.Border).
 				Child(caption(ctx, "Solo's last review")).
-				Child(a.md(ctx, cs.Review, viewBases(th), nil)))
+				Child(a.md(ctx, hardBreaks(cs.Review), viewBases(th), nil)))
 		}
 		solo = solo.Child(box)
 	} else {
@@ -228,8 +228,14 @@ func (a *App) cardOutcome(ctx *ui.Context, th core.ThreadView) ui.Element {
 		if review == "" {
 			review = "No review yet."
 		}
-		solo = solo.Child(ui.Div().Column().Gap(space2).Padding(space3).Radius(radiusL).Border(1, t.Border).
-			Child(a.md(ctx, review, viewBases(th), nil)))
+		box := ui.Div().Column().Gap(space3).Padding(space3).Radius(radiusL).Border(1, t.Border).
+			Child(a.agentText(ctx, hardBreaks(review), viewBases(th), shotPaths(cs.Shots), shotGallery(cs.Shots)))
+		if shots := unshownShots(cs.Shots, review); len(shots) > 0 {
+			box = box.Child(ui.Div().Column().Gap(space2).PaddingTop(space3).BorderEdges(ui.Edges{Top: 1}, t.Border).
+				Child(caption(ctx, "Screenshots from the builder")).
+				Child(a.imageRow(ctx, shots, shotGallery(cs.Shots))))
+		}
+		solo = solo.Child(box)
 	}
 	if th.Status == core.StatusWaiting && !cs.CardWorking() {
 		if line := a.activityLine(th); line != "" {
@@ -237,6 +243,35 @@ func (a *App) cardOutcome(ctx *ui.Context, th core.ThreadView) ui.Element {
 		}
 	}
 	return out.Child(solo)
+}
+
+// shotPaths are the attachments of a card's screenshots.
+func shotPaths(shots []core.CardShot) []string {
+	out := make([]string, len(shots))
+	for i, s := range shots {
+		out[i] = s.Path
+	}
+	return out
+}
+
+// shotGallery steps through a card's screenshots in the lightbox.
+func shotGallery(shots []core.CardShot) gallery {
+	return func() []string { return shotPaths(shots) }
+}
+
+// unshownShots are the card's screenshots that its review doesn't show itself.
+func unshownShots(shots []core.CardShot, review string) []shot {
+	var shown []string
+	for _, im := range core.MarkdownImages(review) {
+		shown = append(shown, im.Dest)
+	}
+	var out []shot
+	for _, s := range shots {
+		if _, ok := shownImage(s.Path, shown); !ok {
+			out = append(out, shot{s.Path, s.Alt})
+		}
+	}
+	return out
 }
 
 // cardHistory is the builder's transcript, or the lead's notes.
@@ -262,14 +297,16 @@ func (a *App) cardHistory(ctx *ui.Context, th core.ThreadView) ui.Element {
 
 // cardReplyBox is the box that replies to the card's lead.
 func (a *App) cardReplyBox(ctx *ui.Context, th core.ThreadView) ui.Element {
-	if core.Finished(th.Status) || !th.DoneAt.IsZero() {
-		return caption(ctx, "This card is "+strings.ToLower(statusLabel(th))+".")
-	}
 	if th.Status == core.StatusQueued || th.Status == core.StatusStarting {
 		return caption(ctx, "This card is starting.")
 	}
 	id := th.ID
-	return a.composer(ctx, th, "card-draft-"+id, "card-"+id, "Reply to Solo…", func(text string, images []string) error {
+	// A message to a card in Done reopens it (core.Send), and it moves to the column its work puts it in.
+	placeholder := "Reply to Solo…"
+	if core.Finished(th.Status) || !th.DoneAt.IsZero() {
+		placeholder = "Reply to reopen this card…"
+	}
+	return a.composer(ctx, th, "card-draft-"+id, "card-"+id, placeholder, func(text string, images []string) error {
 		return a.b.Send(context.Background(), id, text, images...)
 	})
 }

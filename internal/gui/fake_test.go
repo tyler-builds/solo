@@ -760,3 +760,10 @@ new file mode 100644
 +CREATE INDEX audit_tenant_created ON audit_log (tenant_id, created_at);
 +-- for the export's ordered scan
 `
+
+// sentTexts are the messages sent so far.
+func (f *fakeBackend) sentTexts() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sent)
+}

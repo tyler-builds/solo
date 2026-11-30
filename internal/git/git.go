@@ -94,9 +94,62 @@ func ScanAll(folders []string, depth int, exclude string) (repos, plain []string
 		}
 		walk(root, 0)
 	}
+	repos = dropLinkedWorktrees(repos)
 	sort.Strings(repos)
 	sort.Strings(plain)
 	return repos, plain
+}
+
+// dropLinkedWorktrees leaves out a linked worktree (git worktree add) of a repository that is also
+// among repos: the two share their branches, so a thread working in both would make its branch twice.
+// A linked worktree whose repository wasn't found stays, as the way to reach that repository.
+func dropLinkedWorktrees(repos []string) []string {
+	found := map[string]bool{}
+	for _, r := range repos {
+		found[realPath(r)] = true
+	}
+	return slices.DeleteFunc(repos, func(r string) bool {
+		main := linkedWorktreeMain(r)
+		return main != "" && found[realPath(main)]
+	})
+}
+
+// linkedWorktreeMain is the main worktree of the repository dir is a linked worktree of, or "" when
+// dir isn't one (its .git is a folder, or it's a submodule).
+func linkedWorktreeMain(dir string) string {
+	data, err := os.ReadFile(filepath.Join(dir, ".git"))
+	if err != nil {
+		return "" // a folder, or unreadable
+	}
+	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+	if !ok {
+		return ""
+	}
+	gitdir = strings.TrimSpace(gitdir)
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(dir, gitdir)
+	}
+	common, err := os.ReadFile(filepath.Join(gitdir, "commondir"))
+	if err != nil {
+		return "" // a submodule's gitdir has no commondir
+	}
+	c := strings.TrimSpace(string(common))
+	if !filepath.IsAbs(c) {
+		c = filepath.Join(gitdir, c)
+	}
+	c = filepath.Clean(c)
+	if filepath.Base(c) != ".git" {
+		return "" // a bare repository has no main worktree
+	}
+	return filepath.Dir(c)
+}
+
+// realPath is path with its symbolic links resolved, or path when that fails.
+func realPath(path string) string {
+	if p, err := filepath.EvalSymlinks(path); err == nil {
+		return p
+	}
+	return filepath.Clean(path)
 }
 
 // defaultIgnore is the .gitignore Init writes when a folder has none: what shouldn't be committed in

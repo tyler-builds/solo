@@ -756,6 +756,10 @@ func (c *Core) send(ctx context.Context, threadID, text string, attachments []st
 	// A secret the user pasted into a message anyway never reaches Claude or the transcript.
 	text = c.Scrub(text)
 	if from == FromUser && !synthetic {
+		// The user's message to a thread that is done (merged, discarded or marked done) reopens it.
+		if err := c.reopenForMessage(ctx, threadID); err != nil {
+			return err
+		}
 		// On a board card, the user talks to its lead, never to the builder (card.go).
 		c.mu.Lock()
 		b, lead, _ := c.cardOfLocked(threadID)
@@ -1605,10 +1609,28 @@ func keepWork(ctx context.Context, v ThreadView, p PartView) error {
 	return err
 }
 
+// reopenForMessage restores a worker that is done, as Restore does, for the user's message to it.
+func (c *Core) reopenForMessage(ctx context.Context, threadID string) error {
+	c.mu.Lock()
+	t := c.threads[threadID]
+	done := t != nil && t.row.Kind == store.KindWorker && (Finished(t.row.Status) || !t.row.DoneAt.IsZero())
+	c.mu.Unlock()
+	if !done {
+		return nil
+	}
+	return c.restore(ctx, threadID, "Reopened by your message.")
+}
+
 // Restore brings a done thread back to the rail. Its worktrees are recreated at the same paths, so its
 // Claude session resumes: on its branch if that still exists, or on a new branch of the same name
-// from the current head of the branch it started from.
+// from the current head of the branch it started from. A merged or discarded thread lost its branch,
+// so it gets a new one.
 func (c *Core) Restore(ctx context.Context, threadID string) error {
+	return c.restore(ctx, threadID, "Restored from History.")
+}
+
+// restore is Restore, leaving notice in the thread.
+func (c *Core) restore(ctx context.Context, threadID, notice string) error {
 	release, err := c.land(threadID)
 	if err != nil {
 		return err
@@ -1618,7 +1640,7 @@ func (c *Core) Restore(ctx context.Context, threadID string) error {
 	if !ok {
 		return fmt.Errorf("no thread %s", threadID)
 	}
-	if !v.IsWorker || v.DoneAt.IsZero() {
+	if !v.IsWorker || (v.DoneAt.IsZero() && !Finished(v.Status)) {
 		return fmt.Errorf("thread %q isn't in History", v.Title)
 	}
 	repos := partRepos(v.Parts)
@@ -1669,7 +1691,7 @@ func (c *Core) Restore(ctx context.Context, threadID string) error {
 	t.opened = false
 	ch := c.setStatusLocked(t, StatusIdle, "")
 	c.mu.Unlock()
-	c.addNotice(threadID, "info", "Restored from History.")
+	c.addNotice(threadID, "info", notice)
 	c.notify(ch)
 	go c.countChanges(threadID)
 	return nil

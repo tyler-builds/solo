@@ -31,6 +31,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -512,7 +513,7 @@ func (c *Core) cardReply(builderID, text string, attachments []string) error {
 	building := b.inTurn
 	c.mu.Unlock()
 	c.updateCard(builderID, func(cs *CardState) {
-		cs.Ask, cs.AskFiles, cs.AskAt, cs.Rounds = text, attachments, now(), 0
+		cs.Ask, cs.AskFiles, cs.AskAt, cs.Rounds, cs.Shots = text, attachments, now(), 0, nil
 	})
 	var note string
 	switch {
@@ -595,6 +596,10 @@ func (c *Core) cardSettled(id string) {
 	if status == StatusFailed {
 		state, report = "failed", errText
 	}
+	shots := c.reportShots(report)
+	if len(shots) > 0 {
+		c.updateCard(builderID, func(cs *CardState) { cs.Shots = shots })
+	}
 	reviewer, made, err := c.reviewerFor(builderID)
 	if err != nil {
 		c.cardFail(builderID, "Solo couldn't start the review: "+err.Error())
@@ -619,12 +624,31 @@ func (c *Core) cardSettled(id string) {
 	case base != "":
 		fmt.Fprintf(&b2, "Its branch started from commit %s. Review the work: git status, git log %s..HEAD, git diff %s.\n", base, base, base)
 	}
+	if len(shots) > 0 {
+		fmt.Fprintf(&b2, "The user sees the %d screenshots in its report under your review, so don't repeat them in it.\n", len(shots))
+	}
 	if rounds < cardMaxRounds {
 		b2.WriteString("If something must change before the user sees it, call send_back; otherwise report.")
 	} else {
 		fmt.Fprintf(&b2, "You have sent it back %d times already: call report now, saying what is still open.", rounds)
 	}
 	c.toLeadID(builderID, reviewer, CardReviewing, b2.String(), attach)
+}
+
+// reportShots are the screenshots a builder's report shows, as embedImages saved them.
+func (c *Core) reportShots(report string) []CardShot {
+	alt := map[string]string{}
+	for _, im := range MarkdownImages(report) {
+		p := filepath.Clean(filepath.FromSlash(im.Dest))
+		if _, ok := alt[p]; !ok {
+			alt[p] = im.Alt
+		}
+	}
+	var out []CardShot
+	for _, p := range c.ImagesIn(report) {
+		out = append(out, CardShot{Path: p, Alt: alt[p]})
+	}
+	return out
 }
 
 // leadDone acts on a lead's block.

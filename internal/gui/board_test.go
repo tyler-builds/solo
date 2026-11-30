@@ -2,6 +2,7 @@ package gui
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -191,6 +192,31 @@ func TestBoardShowsCardsAndAddsTasks(t *testing.T) {
 	u.Settle()
 	if a.cardOpen.Peek() != "c3d4e5f6-forms" || !u.Has("card-view") || a.openID.Peek() != "" {
 		t.Fatalf("card %q, thread %q", a.cardOpen.Peek(), a.openID.Peek())
+	}
+	a.closeCard()
+	u.Settle()
+
+	// A card in Done keeps its reply box: a message reopens it.
+	for i := range f.threads {
+		if th := &f.threads[i]; th.ID == "f0f0f0f0-gobump" {
+			th.Card = &core.CardState{Lead: "lead-gobump", Phase: core.CardReview, Ask: "Bump Go to 1.27", Review: "Bumped."}
+		}
+	}
+	a.setThreads(f.Threads())
+	a.openCard("f0f0f0f0-gobump")
+	u.Settle()
+	if !u.Has("card-draft-f0f0f0f0-gobump-area") {
+		t.Fatal("a merged card has no reply box")
+	}
+	u.Get("card-draft-f0f0f0f0-gobump-area").Focus()
+	u.Type("Also bump golangci-lint")
+	u.Press("Enter")
+	for i := 0; i < 100 && !slices.Contains(f.sentTexts(), "Also bump golangci-lint"); i++ {
+		u.Advance(20 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !slices.Contains(f.sentTexts(), "Also bump golangci-lint") {
+		t.Fatalf("sent %q", f.sentTexts())
 	}
 	a.closeCard()
 	u.Settle()
