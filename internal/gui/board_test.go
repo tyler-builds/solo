@@ -610,3 +610,100 @@ func TestCompactBoardOpensSoloChatInDrawer(t *testing.T) {
 		t.Fatalf("the chat doesn't close the thread: thread %q, drawer %v", a.openID.Peek(), u.Has("board-solo-drawer"))
 	}
 }
+
+// A card collapses to one line from its chevron, without opening, stays collapsed across a restart,
+// expands again, and opens with a click while collapsed.
+func TestBoardCollapseCard(t *testing.T) {
+	f := demoBackend()
+	a := New(f)
+	boardDemo(a, f)
+	u := uitest.New(t, a.Root, uitest.Size(1440, 900))
+	u.Settle()
+	const id = "c3d4e5f6-forms"
+	saved := func(what string, ok func(core.Settings) bool) {
+		t.Helper()
+		for i := 0; i < 100; i++ {
+			if ok(f.Settings()) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("%s wasn't saved: %v", what, f.Settings().BoardCollapsed)
+	}
+	body := "Validation messages" // in the lead's review, in the card's body
+	shows := func() bool { return strings.Contains(u.Get("card-"+id).Text(), body) }
+	if !shows() {
+		t.Fatalf("the card shows no %q: %q", body, u.Get("card-"+id).Text())
+	}
+	tall := u.Get("card-" + id).Bounds().H
+
+	u.Click("card-fold-" + id)
+	u.Settle()
+	if a.cardOpen.Peek() != "" || a.openID.Peek() != "" {
+		t.Fatal("the chevron opened the card")
+	}
+	if h := u.Get("card-" + id).Bounds().H; h > 36 || h >= tall {
+		t.Fatalf("the collapsed card is %vpx tall (was %v)", h, tall)
+	}
+	if shows() {
+		t.Fatal("the collapsed card still shows its body")
+	}
+	saved("collapsing", func(s core.Settings) bool { return slices.Equal(s.BoardCollapsed, []string{id}) })
+
+	u.Click("card-fold-" + id)
+	u.Settle()
+	if !shows() || a.openID.Peek() != "" || a.cardOpen.Peek() != "" {
+		t.Fatal("the card doesn't expand, or opened")
+	}
+	saved("expanding", func(s core.Settings) bool { return len(s.BoardCollapsed) == 0 })
+
+	// Collapsed, a click still opens it.
+	u.Click("card-fold-" + id)
+	u.Settle()
+	u.Click("card-" + id)
+	u.Settle()
+	if a.cardOpen.Peek() != id {
+		t.Fatal("a click on the collapsed card doesn't open it")
+	}
+	saved("collapsing again", func(s core.Settings) bool { return slices.Equal(s.BoardCollapsed, []string{id}) })
+	u.Close()
+
+	// A restart keeps it collapsed.
+	b := New(f)
+	b.cfg.Set(f.Settings())
+	b.setThreads(f.Threads())
+	v := uitest.New(t, b.Root, uitest.Size(1440, 900))
+	defer v.Close()
+	if v.Settle(); v.Get("card-"+id).Bounds().H > 36 || strings.Contains(v.Get("card-"+id).Text(), body) {
+		t.Fatal("the card isn't collapsed after a restart")
+	}
+}
+
+// A column's scrollbar, drawn over its content, never covers the cards: they end a track's width
+// inside the scroller.
+func TestBoardScrollbarClearsCards(t *testing.T) {
+	f := demoBackend()
+	manyWorking(f)
+	a := New(f)
+	boardDemo(a, f)
+	u := uitest.New(t, a.Root, uitest.Size(1440, 900))
+	defer u.Close()
+	u.Settle()
+	sc := u.Get("board-scroll-" + colWorking).Bounds()
+	n, below := 0, false
+	for _, th := range f.Threads() {
+		key := "card-" + th.ID
+		if !th.IsWorker || boardColumn(th, false) != colWorking || !u.Has(key) {
+			continue
+		}
+		r := u.Get(key).Bounds()
+		n++
+		below = below || r.Y+r.H > sc.Y+sc.H
+		if gap := sc.X + sc.W - (r.X + r.W); gap < boardScrollGutter {
+			t.Errorf("%s ends %vpx inside its scroller, under the scrollbar", key, gap)
+		}
+	}
+	if n < 2 || !below {
+		t.Fatalf("the Working column doesn't overflow (%d cards)", n)
+	}
+}

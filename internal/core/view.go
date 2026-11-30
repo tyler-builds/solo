@@ -481,6 +481,9 @@ type Settings struct {
 	// BoardClearedCards are the cards cleared from the Done column one at a time, by thread ID, with
 	// when each had finished (RFC 3339): one that finishes again later shows again.
 	BoardClearedCards map[string]string `json:"boardClearedCards,omitempty"`
+	// BoardCollapsed are the board cards the user collapsed to one line, by thread ID. A card stays
+	// collapsed as it moves between columns.
+	BoardCollapsed []string `json:"boardCollapsed,omitempty"`
 	// A board card's leads (card.go): the briefer that reads the code and briefs the builder, and the
 	// reviewer that reviews its work. An empty model is Solo's (with Solo's effort when the effort is
 	// empty too).

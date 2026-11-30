@@ -53,6 +53,9 @@ var boardColumns = []struct{ key, title, empty string }{
 const (
 	boardColMin  = 248 // a column's narrowest; narrower windows scroll the board sideways
 	boardDoneMax = 30  // the Done column shows at most this many
+	// boardScrollGutter keeps the cards clear of a column's scrollbar, which jamb draws over the
+	// content: it is as wide as the scrollbar's track.
+	boardScrollGutter = 12
 )
 
 // boardDoneFor is how long a finished thread stays in the Done column.
@@ -230,7 +233,7 @@ func (a *App) boardColumnView(ctx *ui.Context, key, title, empty string, list []
 	if key == colYou && len(list) > 0 {
 		headColor = t.Warning
 	}
-	head := ui.Div().Row().Align(ui.Center).Gap(6).PaddingX(space2).Height(ui.Px(30)).Shrink(0).
+	head := ui.Div().Row().Align(ui.Center).Gap(6).PaddingLeft(space2).PaddingRight(space3).Height(ui.Px(30)).Shrink(0).
 		Child(ui.Text(title).FontSize(12).Semibold().TextColor(headColor).NoWrap()).
 		Child(ui.If(len(list) > 0, ui.Text(fmt.Sprint(len(list))).FontSize(12).TextColor(t.TextSubtle)))
 	if key == colDone && len(list) > 0 {
@@ -264,14 +267,18 @@ func (a *App) boardColumnView(ctx *ui.Context, key, title, empty string, list []
 		}
 		return col
 	}
+	// The cards scroll with a gutter on the right as wide as the scrollbar, so it never covers them;
+	// the column has no right padding of its own, so they sit centred when nothing scrolls.
 	col = col.Grow(1).Basis(ui.Px(0)).MinWidth(ui.Px(boardColMin)).Height(ui.Full).
-		Radius(radiusL).Background(t.Panel).PaddingX(space1).
+		Radius(radiusL).Background(t.Panel).PaddingLeft(space1).
 		Child(head).
-		Child(ui.Div().Column().Grow(1).MinHeight(ui.Px(0)).ScrollY().PaddingX(space1).Child(cards))
+		Child(ui.Div().Column().Grow(1).MinHeight(ui.Px(0)).ScrollY().Key("board-scroll-" + key).
+			PaddingLeft(space2).PaddingRight(boardScrollGutter).Child(cards))
 	if key == colTodo {
 		// What is secondary sits at the foot of To do: the todos Solo keeps from the user's chats, which
 		// start as cards, and the usage limits.
-		col = col.Child(ui.Component(a.todoTray)).Child(ui.Component(a.boardUsage))
+		col = col.Child(ui.Div().Column().Shrink(0).PaddingRight(space1).
+			Child(ui.Component(a.todoTray)).Child(ui.Component(a.boardUsage)))
 	}
 	return col
 }
@@ -323,11 +330,46 @@ func (a *App) boardCard(ctx *ui.Context, th core.ThreadView, col string) ui.Elem
 	open := a.openID.Get() == th.ID
 	when, whenColor := a.rowTime(ctx, th)
 	unread := a.briefUnread(th, open)
+	collapsed := slices.Contains(a.cfg.Get().BoardCollapsed, th.ID)
+	reason, reasonColor := cardReason(ctx, th, col)
+
+	card := ui.Div().Column().Gap(space1+2).Radius(radiusL).
+		Border(1, t.Border).Background(t.Background).Cursor(ui.CursorPointer).
+		Hover(ui.Style{BorderColor: t.BorderStrong}).
+		Role(access.RoleButton).Label(th.Title).TabIndex(0).Key("card-" + th.ID).
+		ContextMenu(func() []ui.MenuItem { return a.folderMenu(th) }).
+		OnClick(func() { a.toggleCard(th.ID) }).
+		OnKeyDown(func(e *ui.KeyEvent) {
+			if e.Key == input.KeyEnter || e.Key == input.KeySpace {
+				e.StopPropagation()
+				a.toggleCard(th.ID)
+			}
+		})
+	if open {
+		card = card.Border(1, t.Accent)
+	}
+
+	if collapsed {
+		// One line: the status, the title, a dot for the reason the card is in its column, and the time.
+		var why ui.Element
+		if reason != "" {
+			why = dot(reasonColor, 6).Tooltip(reason)
+		}
+		return card.PaddingX(space3).PaddingY(space1).
+			Child(ui.Div().Row().Align(ui.Center).Gap(space2).MinWidth(ui.Px(0)).
+				Child(statusMark(ctx, shownStatus(th)).Tooltip(statusLabel(th))).
+				Child(ui.Text(th.Title).FontSize(13).Medium().Truncate().Grow(1).MinWidth(ui.Px(0))).
+				Child(why).
+				Child(ui.If(unread, dot(t.Accent, 7).Tooltip("New since you last looked"))).
+				Child(ui.Text(when).FontSize(11).TextColor(whenColor).NoWrap().Shrink(0)).
+				Child(a.cardFold(ctx, th, true)))
+	}
 
 	top := ui.Div().Row().Align(ui.Start).Gap(space2).
 		Child(ui.Div().PaddingTop(3).Child(statusMark(ctx, shownStatus(th)).Tooltip(statusLabel(th)))).
 		Child(ui.Text(th.Title).FontSize(13).Medium().MaxLines(2).Grow(1).MinWidth(ui.Px(0))).
-		Child(ui.If(unread, ui.Div().PaddingTop(5).Child(dot(t.Accent, 7).Tooltip("New since you last looked"))))
+		Child(ui.If(unread, ui.Div().PaddingTop(5).Child(dot(t.Accent, 7).Tooltip("New since you last looked")))).
+		Child(a.cardFold(ctx, th, false))
 
 	meta := []string{repoLabel(th)}
 	if th.Changed > 0 {
@@ -341,8 +383,8 @@ func (a *App) boardCard(ctx *ui.Context, th core.ThreadView, col string) ui.Elem
 		Child(ui.Text(when).FontSize(11).TextColor(whenColor).NoWrap().Shrink(0))
 
 	body := ui.Div().Column().Gap(space1 + 2).PaddingLeft(space4 + 2).MinWidth(ui.Px(0))
-	if reason, c := cardReason(ctx, th, col); reason != "" {
-		body = body.Child(ui.Div().Row().Child(reasonChip(reason, c)))
+	if reason != "" {
+		body = body.Child(ui.Div().Row().Child(reasonChip(reason, reasonColor)))
 	}
 	if col == colWorking || col == colTodo {
 		body = body.Child(ui.Text(a.nowLine(th)).FontSize(12).Medium().TextColor(workingColor(t)).MaxLines(2))
@@ -376,23 +418,48 @@ func (a *App) boardCard(ctx *ui.Context, th core.ThreadView, col string) ui.Elem
 		}
 	}
 
-	card := ui.Div().Column().Gap(space1+2).Padding(space3).Radius(radiusL).
-		Border(1, t.Border).Background(t.Background).Cursor(ui.CursorPointer).
-		Hover(ui.Style{BorderColor: t.BorderStrong}).
-		Role(access.RoleButton).Label(th.Title).TabIndex(0).Key("card-" + th.ID).
-		ContextMenu(func() []ui.MenuItem { return a.folderMenu(th) }).
-		OnClick(func() { a.toggleCard(th.ID) }).
-		OnKeyDown(func(e *ui.KeyEvent) {
-			if e.Key == input.KeyEnter || e.Key == input.KeySpace {
-				e.StopPropagation()
-				a.toggleCard(th.ID)
-			}
-		}).
-		Child(top).Child(metaRow).Child(body)
-	if open {
-		card = card.Border(1, t.Accent)
+	return card.Padding(space3).Child(top).Child(metaRow).Child(body)
+}
+
+// cardFold is the chevron at the end of a card's top line that collapses the card to that line, or
+// expands it again. A click on it doesn't open the card. With a pointer it is smaller than a small
+// button, so it doesn't make the line taller; with fingers it keeps a small button's size.
+func (a *App) cardFold(ctx *ui.Context, th core.ThreadView, collapsed bool) ui.Element {
+	icon, tip := icons.ChevronDown, "Collapse"
+	if collapsed {
+		icon, tip = icons.ChevronRight, "Expand"
 	}
-	return card
+	b := ui.IconButton(icon).Ghost().Small().Label(tip + " " + th.Title).Tooltip(tip).Key("card-fold-" + th.ID).
+		OnClick(func() { a.foldCard(th.ID) })
+	if !a.Touch && !isCompact(ctx) {
+		b = b.Width(ui.Px(22)).Height(ui.Px(22)).MinWidth(ui.Px(22)).MinHeight(ui.Px(22))
+	}
+	return b
+}
+
+// foldCard collapses a board card to one line, or expands it again. The collapsed cards are kept by
+// thread ID across restarts, and as they move between columns; threads that have left the board are
+// forgotten, so the list stays as short as the board.
+func (a *App) foldCard(id string) {
+	was := a.cfg.Peek().BoardCollapsed
+	fold := !slices.Contains(was, id)
+	var ids []string
+	for _, o := range a.threads.Peek() {
+		if !o.IsWorker || o.Status == core.StatusDiscarded {
+			continue
+		}
+		if o.ID == id && fold || o.ID != id && slices.Contains(was, o.ID) {
+			ids = append(ids, o.ID)
+		}
+	}
+	a.cfg.Update(func(s core.Settings) core.Settings { s.BoardCollapsed = ids; return s })
+	what := "Expanding the card"
+	if fold {
+		what = "Collapsing the card"
+	}
+	a.run(what, func(context.Context) error {
+		return a.b.UpdateSettings(func(s *core.Settings) { s.BoardCollapsed = ids })
+	})
 }
 
 func (a *App) toggleCard(id string) {
@@ -797,7 +864,10 @@ func (a *App) todoTray(ctx *ui.Context) ui.Element {
 	for _, td := range todos {
 		list = list.Child(ui.Component(func(ctx *ui.Context) ui.Element { return a.trayTodo(ctx, td) }).Key("todo-" + td.ID))
 	}
-	return tray.PaddingBottom(space2).Child(ui.Div().Column().MaxHeight(ui.Px(260)).ScrollY().Child(list))
+	// The rows keep their text and buttons space2 in from their edge; the rest of the scrollbar's
+	// gutter keeps those clear of it.
+	return tray.PaddingBottom(space2).
+		Child(ui.Div().Column().MaxHeight(ui.Px(260)).ScrollY().PaddingRight(boardScrollGutter - space2).Child(list))
 }
 
 // trayTodo is a todo in To do's tray: under the pointer (or always, with fingers), a tick that marks it
