@@ -79,8 +79,11 @@ func boardColumn(th core.ThreadView, busy bool) string {
 	case core.Active(th.Status):
 		return colWorking
 	}
-	if len(cardPRs(th)) > 0 && th.Status != core.StatusFailed && !checksFailing(th) && !asksForUser(th) {
-		return colLanding // on its way in until it merges, whoever presses Merge
+	// On its way in until it merges, whoever presses Merge; unless one of its repositories still has
+	// changes only the user can land (a card in several, with a pull request open in only some).
+	if len(cardPRs(th)) > 0 && th.Status != core.StatusFailed && !checksFailing(th) && !asksForUser(th) &&
+		!th.CanOpenPR && !th.CanMergeLocal {
+		return colLanding
 	}
 	return colYou
 }
@@ -132,6 +135,12 @@ func cardReason(ctx *ui.Context, th core.ThreadView, col string) (string, ui.Col
 				return "Ready to merge", t.Success
 			}
 			return "In review", info
+		}
+		pending := slices.ContainsFunc(prs, func(pr *forge.PR) bool {
+			return pr.Checks == forge.ChecksPending || pr.Checks == forge.ChecksWaiting
+		})
+		if th.CanMerge && !pending {
+			return "Ready to merge", t.Success
 		}
 		return statusLabel(th), statusColor(ctx, shownStatus(th))
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tyler-builds/jamb/ui"
 	"github.com/tyler-builds/jamb/ui/uitest"
 
 	"github.com/tyler-builds/solo/internal/core"
@@ -85,6 +86,14 @@ func TestBoardColumn(t *testing.T) {
 	}
 	working := open(worker("o", core.StatusIdle), forge.ChecksPassing, true, false)
 	working.Card = &core.CardState{Lead: "l", Phase: core.CardBuilding}
+	// A card in two repositories: a pull request open in one, changes still to land in the other.
+	toLand := worker("t", core.StatusIdle)
+	toLand.Parts = []core.PartView{
+		{Part: core.Part{PR: &forge.PR{State: forge.StateOpen, Checks: forge.ChecksPassing, Mergeable: true}}, CanMerge: true},
+		{CanOpenPR: true, CanMergeLocal: true, Changed: 2},
+	}
+	toLand.CanOpenPR, toLand.CanMergeLocal, toLand.CanMerge = true, true, true
+	bothOpen := twoOpen(forge.ChecksPassing)
 	done := worker("d", core.StatusIdle)
 	done.DoneAt = time.Now()
 	cases := []struct {
@@ -110,6 +119,8 @@ func TestBoardColumn(t *testing.T) {
 		{"open PR, brief needs input", briefNeeds(open(worker("e", core.StatusIdle), forge.ChecksPassing, true, false), core.BriefNeedInput), false, colYou},
 		{"open PR, running", open(worker("u", core.StatusRunning), forge.ChecksPassing, true, false), false, colWorking},
 		{"open PR, card working", working, false, colWorking},
+		{"one repo's PR open, another to land", toLand, false, colYou},
+		{"PRs open in two repos, can merge", bothOpen, false, colLanding},
 		{"merged", worker("g", core.StatusMerged), false, colDone},
 		{"marked done", done, false, colDone},
 	}
@@ -117,6 +128,42 @@ func TestBoardColumn(t *testing.T) {
 		if got := boardColumn(c.v, c.busy); got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
+	}
+}
+
+// twoOpen is a card in two repositories with a pull request open in each, both able to merge once
+// their checks pass.
+func twoOpen(checks string) core.ThreadView {
+	v := worker("2", core.StatusIdle)
+	for range 2 {
+		pr := &forge.PR{State: forge.StateOpen, Checks: checks, Mergeable: checks == forge.ChecksPassing}
+		v.Parts = append(v.Parts, core.PartView{Part: core.Part{PR: pr}, CanMerge: pr.Mergeable})
+	}
+	v.CanMerge = checks == forge.ChecksPassing
+	return v
+}
+
+func TestReasonForSeveralRepos(t *testing.T) {
+	ready, pending := twoOpen(forge.ChecksPassing), twoOpen(forge.ChecksPassing)
+	pending.Parts[1].PR.Checks = forge.ChecksPending
+	// In Your turn while one repository's changes are still the user's to land.
+	toLand := twoOpen(forge.ChecksPassing)
+	toLand.Parts[1].PR, toLand.CanOpenPR, toLand.CanMergeLocal = nil, true, true
+	var got []string
+	u := uitest.New(t, func(ctx *ui.Context) ui.Element {
+		got = got[:0]
+		for _, v := range []core.ThreadView{ready, pending} {
+			r, _ := cardReason(ctx, v, colLanding)
+			got = append(got, r)
+		}
+		r, _ := cardReason(ctx, toLand, colYou)
+		got = append(got, r)
+		return ui.Div()
+	})
+	defer u.Close()
+	u.Settle()
+	if len(got) != 3 || got[0] != "Ready to merge" || got[1] != "Waiting for checks" || got[2] != "Ready to merge" {
+		t.Fatalf("%q", got)
 	}
 }
 
