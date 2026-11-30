@@ -292,7 +292,8 @@ folder, with a `$exit` marker when its process ends, for debugging and replay te
 - Multi-repository threads: one task across repositories (client, API, database) is one thread with
   a part per repository (`core.Part`: worktree, branch, base, PR; stored as JSON in `threads.parts`,
   the first mirrored into the single-repository columns). Every repository gets a worktree on the same
-  branch in `<data>/worktrees/threads/<title>-<id>/<repo>/`, and the session runs in that folder.
+  branch in `<data>/worktrees/threads/<title>-<id>/<repo>/` (the title it had when they were made; a
+  later rename keeps the folder), and the session runs in that folder.
   Changes and the diff prefix paths with the repository. Open PRs opens one per changed repository,
   each description listing the others; the split button's menu opens or merges one repository on its
   own. Auto-merge is each forge's own. The thread is merged once every changed repository has landed.

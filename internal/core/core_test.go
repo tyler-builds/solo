@@ -1034,6 +1034,86 @@ func setViewMulti(t *testing.T, dir, state, merge string) {
 	}
 }
 
+// TestMultiRepoThreadRenamed checks that a multi-repository thread renamed after its worktrees were
+// made (as nameTitle does) keeps running its sessions in, showing and cleaning up the folder that
+// holds them, not one named from the new title.
+func TestMultiRepoThreadRenamed(t *testing.T) {
+	fakeGHMulti(t)
+	e := newEnv(t)
+	ctx := context.Background()
+	run := func(dir string, args ...string) {
+		t.Helper()
+		if _, err := git.Run(ctx, dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"client", "api"} {
+		r := filepath.Join(e.root, name)
+		os.MkdirAll(r, 0o755)
+		run(r, "init", "-q", "-b", "main")
+		run(r, "commit", "-q", "--allow-empty", "-m", "init")
+		origin := filepath.Join(e.root, name+".git")
+		run(e.root, "clone", "-q", "--bare", r, origin)
+		run(r, "remote", "add", "origin", origin)
+	}
+	e.c.RescanRepos()
+
+	v, err := e.c.CreateWorker(ctx, WorkerSpec{Repos: []string{"client", "api"}, Title: "Audit export", Prompt: "write api/handler.go hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = waitStatus(t, e.c, v.ID, StatusIdle)
+	dir := filepath.Dir(v.Parts[0].Worktree)
+	if dir != e.c.threadDir(v.Thread) || v.Dir != dir {
+		t.Fatalf("thread folder %q, threadDir %q, view %q", dir, e.c.threadDir(v.Thread), v.Dir)
+	}
+
+	e.c.mu.Lock()
+	th := e.c.threads[v.ID]
+	th.row.Title = "Claude: renamed export audit"
+	if err := e.c.saveLocked(th); err != nil {
+		e.c.mu.Unlock()
+		t.Fatal(err)
+	}
+	row := th.row
+	e.c.mu.Unlock()
+	stale := filepath.Join(e.c.worktreesDir(), "threads", git.Slug(row.Title)+"-"+row.ID[:6])
+	if stale == dir {
+		t.Fatal("the rename didn't change the title-based folder")
+	}
+	v, _ = e.c.Thread(v.ID)
+	if got := e.c.threadDir(row); got != dir {
+		t.Fatalf("threadDir after rename %q, want %q", got, dir)
+	}
+	if got := e.c.sessionDir(row); got != dir {
+		t.Fatalf("sessionDir after rename %q, want %q", got, dir)
+	}
+	if v.Dir != dir {
+		t.Fatalf("view Dir after rename %q, want %q", v.Dir, dir)
+	}
+
+	// A new session opens in the folder that holds the worktrees.
+	e.c.closeSession(ctx, v.ID)
+	if err := e.c.Send(ctx, v.ID, "write client/app.go more"); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, e.c, v.ID, StatusIdle)
+	if b, err := os.ReadFile(filepath.Join(dir, "client", "app.go")); err != nil || string(b) != "more\n" {
+		t.Fatalf("the session didn't run in the thread folder after the rename: %q %v", b, err)
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Fatalf("a folder named from the new title was made: %s", stale)
+	}
+
+	// Discarding removes the folder the worktrees were made in.
+	if err := e.c.Discard(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Fatal("thread folder kept after discarding")
+	}
+}
+
 func TestMultiRepoThread(t *testing.T) {
 	gh := fakeGHMulti(t)
 	e := newEnv(t)
