@@ -54,20 +54,21 @@ type App struct {
 	todos   *ui.Signal[[]core.Todo] // the open todos
 	// todoFold is whether the user folded the To do list (true) or opened it (false); nil until they
 	// pick, which leaves it to the window: folded in a compact one (see todosFolded).
-	todoFold *ui.Signal[*bool]
-	repos    *ui.Signal[[]string]
-	plain    *ui.Signal[[]string]                          // searched folders that aren't in git
-	rate     *ui.Signal[[]agent.Event]                     // the latest of each usage limit (usage.go)
-	pending  *ui.Signal[map[string][]core.PendingQuestion] // worker questions, by thread
-	secrets  *ui.Signal[[]core.SecretInfo]                 // the secrets kept for agents (api.Secrets), names only
-	navSel   *ui.Signal[string]                            // sidebar: "orchestrator" or "repo:<path>"
-	drawer   *ui.Signal[bool]                              // a compact window's drawer of threads is open
-	compact  bool                                          // the window is compact, as of its last render (UI thread only)
-	openID   *ui.Signal[string]                            // the thread in the side panel
-	cardOpen *ui.Signal[string]                            // the board card open over the board (cardview.go)
-	cardTab  *ui.Signal[string]                            // the open card's tab: outcome, history or changes
-	openTab  *ui.Signal[string]
-	cfg      *ui.Signal[core.Settings]
+	todoFold  *ui.Signal[*bool]
+	repos     *ui.Signal[[]string]
+	plain     *ui.Signal[[]string]                          // searched folders that aren't in git
+	rate      *ui.Signal[[]agent.Event]                     // the latest of each usage limit (usage.go)
+	pending   *ui.Signal[map[string][]core.PendingQuestion] // worker questions, by thread
+	secrets   *ui.Signal[[]core.SecretInfo]                 // the secrets kept for agents (api.Secrets), names only
+	navSel    *ui.Signal[string]                            // sidebar: "orchestrator" or "repo:<path>"
+	drawer    *ui.Signal[bool]                              // a compact window's drawer of threads is open
+	compact   bool                                          // the window is compact, as of its last render (UI thread only)
+	openID    *ui.Signal[string]                            // the thread in the side panel
+	doneHover *ui.Signal[string]                            // the Done card under the pointer (board.go)
+	cardOpen  *ui.Signal[string]                            // the board card open over the board (cardview.go)
+	cardTab   *ui.Signal[string]                            // the open card's tab: outcome, history or changes
+	openTab   *ui.Signal[string]
+	cfg       *ui.Signal[core.Settings]
 	// The thread panel's share of the center, which the user can drag, and its open/close animation.
 	panelSize   *ui.Signal[ui.Length]
 	panelAnim   *ui.Signal[float32] // 0 closed … 1 open
@@ -211,6 +212,7 @@ func New(b Backend) *App {
 		navSel:          ui.NewSignal("orchestrator"),
 		drawer:          ui.NewSignal(false),
 		openID:          ui.NewSignal(""),
+		doneHover:       ui.NewSignal(""),
 		cardOpen:        ui.NewSignal(""),
 		cardTab:         ui.NewSignal("outcome"),
 		openTab:         ui.NewSignal("conversation"),

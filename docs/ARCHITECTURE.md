@@ -404,7 +404,8 @@ Settings › `board` (the title bar's switch) shows the workers as cards in plac
 chat: To do (the new-task box, which takes pasted or dropped images and files, and cards starting),
 Working, Your turn (the chip says why: needs input, blocked, ready to merge, answered, failed checks),
 Landing (merging, resolving conflicts, a pull request waiting on checks or auto-merge) and Done
-(finished in the last three days). The column comes from the thread's state, so the agents move the
+(finished in the last three days, less what the user cleared: the whole column, `Settings.BoardClearedAt`,
+or a card at a time, `BoardClearedCards`; History keeps them all). The column comes from the thread's state, so the agents move the
 cards.
 
 A card the user adds (`api.Backend.CreateWorker` with `FromUser`, over remote access too; its

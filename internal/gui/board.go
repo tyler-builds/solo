@@ -173,12 +173,13 @@ func (a *App) boardView(ctx *ui.Context) ui.Element {
 	cols := map[string][]core.ThreadView{}
 	running := false
 	now := a.now()
+	cfg := a.cfg.Get()
 	for _, th := range a.threads.Get() {
 		if !th.IsWorker {
 			continue
 		}
 		col := boardColumn(th, busy[th.ID])
-		if col == colDone && now.Sub(doneAt(th)) > boardDoneFor {
+		if col == colDone && (now.Sub(doneAt(th)) > boardDoneFor || clearedFromBoard(cfg, th)) {
 			continue
 		}
 		cols[col] = append(cols[col], th)
@@ -231,6 +232,12 @@ func (a *App) boardColumnView(ctx *ui.Context, key, title, empty string, list []
 	head := ui.Div().Row().Align(ui.Center).Gap(6).PaddingX(space2).Height(ui.Px(30)).Shrink(0).
 		Child(ui.Text(title).FontSize(12).Semibold().TextColor(headColor).NoWrap()).
 		Child(ui.If(len(list) > 0, ui.Text(fmt.Sprint(len(list))).FontSize(12).TextColor(t.TextSubtle)))
+	if key == colDone && len(list) > 0 {
+		head = head.Child(ui.Div().Grow(1)).
+			Child(ui.Button("Clear").Small().Ghost().Key("board-done-clear").
+				Tooltip("Clear the Done column. Finished tasks stay in Settings › History.").
+				OnClick(a.clearDone))
+	}
 	cards := ui.Div().Column().Gap(space2).PaddingBottom(space2)
 	if key == colTodo {
 		cards = cards.Child(ui.Component(a.newTaskBox))
@@ -253,6 +260,47 @@ func (a *App) boardColumnView(ctx *ui.Context, key, title, empty string, list []
 		Radius(radiusL).Background(t.Panel).PaddingX(space1).
 		Child(head).
 		Child(ui.Div().Column().Grow(1).MinHeight(ui.Px(0)).ScrollY().PaddingX(space1).Child(cards))
+}
+
+// clearedFromBoard reports whether a finished thread's card was cleared from the Done column, with the
+// rest of the column or on its own, since it last finished.
+func clearedFromBoard(s core.Settings, th core.ThreadView) bool {
+	at := doneAt(th)
+	if !at.After(s.BoardClearedAt) {
+		return true
+	}
+	v, ok := s.BoardClearedCards[th.ID]
+	if !ok {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339Nano, v)
+	return err == nil && !at.After(t)
+}
+
+// clearDone clears the Done column: the cards there now leave the board, and later ones show as they
+// finish.
+func (a *App) clearDone() {
+	at := a.now()
+	a.cfg.Update(func(s core.Settings) core.Settings { s.BoardClearedAt, s.BoardClearedCards = at, nil; return s })
+	a.run("Clearing Done", func(context.Context) error {
+		return a.b.UpdateSettings(func(s *core.Settings) { s.BoardClearedAt, s.BoardClearedCards = at, nil })
+	})
+}
+
+// clearCard clears one card from the Done column. Cards cleared before that have since left the column
+// anyway are forgotten, so the list stays as short as the column.
+func (a *App) clearCard(th core.ThreadView) {
+	s, now := a.cfg.Peek(), a.now()
+	cards := map[string]string{th.ID: doneAt(th).Format(time.RFC3339Nano)}
+	for _, o := range a.threads.Peek() {
+		if v, ok := s.BoardClearedCards[o.ID]; ok && o.ID != th.ID && now.Sub(doneAt(o)) <= boardDoneFor && doneAt(o).After(s.BoardClearedAt) {
+			cards[o.ID] = v
+		}
+	}
+	a.cfg.Update(func(s core.Settings) core.Settings { s.BoardClearedCards = cards; return s })
+	a.run("Clearing "+th.Title, func(context.Context) error {
+		return a.b.UpdateSettings(func(s *core.Settings) { s.BoardClearedCards = cards })
+	})
 }
 
 // boardCard is a thread's card: its title, where it works, why it's in its column, and its brief.
@@ -429,17 +477,46 @@ func reasonChip(label string, c ui.Color) ui.Element {
 		Child(ui.Text(label).FontSize(11).Semibold().TextColor(c).NoWrap())
 }
 
-// doneCard is a finished thread, in one line.
+// doneCard is a finished thread, in one line. Under the pointer (or always, on a phone), its time
+// gives way to a button that clears it from the board; so do Delete and its menu.
 func (a *App) doneCard(ctx *ui.Context, th core.ThreadView) ui.Element {
 	t := ctx.Theme()
+	end := ui.Element(ui.Text(shortAgo(doneAt(th), a.now())).FontSize(11).TextColor(t.TextSubtle).NoWrap().Shrink(0))
+	if a.doneHover.Get() == th.ID || isCompact(ctx) {
+		end = ui.IconButton(icons.X).Ghost().Small().Label("Clear " + th.Title).Tooltip("Clear from the board").
+			Key("card-clear-" + th.ID).OnClick(func() { a.clearCard(th) })
+	}
 	row := ui.Div().Row().Align(ui.Center).Gap(space2).PaddingX(space2).Height(ui.Px(30)).Radius(radiusM).
 		Cursor(ui.CursorPointer).Hover(ui.Style{Background: t.SurfaceHover}).
 		Role(access.RoleButton).Label(th.Title).TabIndex(0).Key("card-" + th.ID).
 		Tooltip(statusLabel(th)).
+		OnMouseEnter(func() { a.doneHover.Set(th.ID) }).
+		OnMouseLeave(func() {
+			if a.doneHover.Peek() == th.ID {
+				a.doneHover.Set("")
+			}
+		}).
+		ContextMenu(func() []ui.MenuItem {
+			items := a.folderMenu(th)
+			if len(items) > 0 {
+				items = append(items, ui.MenuSeparator())
+			}
+			return append(items, ui.MenuItem{Label: "Clear from the board", Icon: icons.X, OnClick: func() { a.clearCard(th) }})
+		}).
 		OnClick(func() { a.toggleCard(th.ID) }).
+		OnKeyDown(func(e *ui.KeyEvent) {
+			switch e.Key {
+			case input.KeyEnter, input.KeySpace:
+				e.StopPropagation()
+				a.toggleCard(th.ID)
+			case input.KeyDelete, input.KeyBackspace:
+				e.StopPropagation()
+				a.clearCard(th)
+			}
+		}).
 		Child(statusMark(ctx, shownStatus(th))).
 		Child(ui.Text(th.Title).FontSize(12).TextColor(t.TextMuted).Truncate().Grow(1).MinWidth(ui.Px(0))).
-		Child(ui.Text(shortAgo(doneAt(th), a.now())).FontSize(11).TextColor(t.TextSubtle).NoWrap().Shrink(0))
+		Child(end)
 	if a.openID.Get() == th.ID {
 		row = row.Background(t.SurfaceActive)
 	}

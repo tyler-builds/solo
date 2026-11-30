@@ -47,7 +47,7 @@ var remote = map[string]bool{
 
 	"folders": true, "scanDepth": true, "orchestratorModel": true, "workerModel": true, "showCosts": true,
 	"noNotifications": true, "noResumeAfterRestart": true, "soloSessionTokens": true, "orchestratorEffort": true,
-	"workerEffort": true, "summaryModel": true, "noSummaries": true, "board": true, "cardBriefModel": true, "cardBriefEffort": true, "cardReviewModel": true, "cardReviewEffort": true, "cardBriefPrompt": true, "cardReviewPrompt": true, "namingModel": true, "namingEffort": true, "branchRules": true, "repoBranchRules": true,
+	"workerEffort": true, "summaryModel": true, "noSummaries": true, "board": true, "boardClearedAt": true, "boardClearedCards": true, "cardBriefModel": true, "cardBriefEffort": true, "cardReviewModel": true, "cardReviewEffort": true, "cardBriefPrompt": true, "cardReviewPrompt": true, "namingModel": true, "namingEffort": true, "branchRules": true, "repoBranchRules": true,
 	"prModel": true, "prEffort": true, "prRules": true, "skipPRDescription": true, "autoMerge": true,
 	"mergeMethod": true, "onChecksFail": true,
 	"setup": false, "hints": false, // the first-run setup and its hints run at the machine
@@ -86,7 +86,7 @@ func DiffSettings(old, new core.Settings) SettingsPatch {
 		}
 		data, err := json.Marshal(fb.Interface())
 		if err != nil {
-			panic(err) // settings are strings, numbers, lists and maps of strings
+			panic(err) // settings are strings, numbers, times, lists and maps of strings
 		}
 		p[name] = data
 	}

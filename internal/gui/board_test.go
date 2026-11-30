@@ -201,3 +201,87 @@ func TestCardPromptSettings(t *testing.T) {
 		t.Fatalf("after reset %q", s.CardReviewPrompt)
 	}
 }
+
+// Done's cards clear one at a time or all at once, and what finishes later shows there again.
+func TestBoardClearDone(t *testing.T) {
+	f := demoBackend()
+	a := New(f)
+	boardDemo(a, f)
+	u := uitest.New(t, a.Root, uitest.Size(1440, 900))
+	defer u.Close()
+	u.Settle()
+	for _, id := range []string{"f0f0f0f0-gobump", "f1f1f1f1-old", "f2f2f2f2-gone"} {
+		if !u.Has("card-" + id) {
+			t.Fatalf("no done card %s", id)
+		}
+	}
+	saved := func(what string, ok func(core.Settings) bool) core.Settings {
+		t.Helper()
+		for i := 0; i < 100; i++ {
+			if s := f.Settings(); ok(s) {
+				return s
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("%s wasn't saved: %+v", what, f.Settings().BoardClearedCards)
+		return core.Settings{}
+	}
+
+	// One card at a time: with the button under the pointer, then with Delete.
+	if u.Has("card-clear-f2f2f2f2-gone") {
+		t.Fatal("the clear button shows without the pointer on the card")
+	}
+	u.Get("card-f2f2f2f2-gone").Hover()
+	u.Settle()
+	u.Click("card-clear-f2f2f2f2-gone")
+	u.Settle()
+	u.Get("card-f1f1f1f1-old").Focus()
+	u.Press("Delete")
+	u.Settle()
+	if u.Has("card-f2f2f2f2-gone") || u.Has("card-f1f1f1f1-old") || !u.Has("card-f0f0f0f0-gobump") {
+		t.Fatal("clearing one card at a time")
+	}
+	s := saved("clearing cards", func(s core.Settings) bool { return len(s.BoardClearedCards) == 2 })
+	if _, ok := s.BoardClearedCards["f1f1f1f1-old"]; !ok {
+		t.Fatalf("cleared %v", s.BoardClearedCards)
+	}
+
+	// Then the rest of the column.
+	u.Click("board-done-clear")
+	u.Settle()
+	if u.Has("card-f0f0f0f0-gobump") || u.Has("board-done-clear") {
+		t.Fatal("the Done column wasn't cleared")
+	}
+	at := saved("clearing Done", func(s core.Settings) bool { return !s.BoardClearedAt.IsZero() && s.BoardClearedCards == nil }).BoardClearedAt
+
+	// A card finished after the clear shows.
+	f.mu.Lock()
+	for i := range f.threads {
+		if f.threads[i].ID == "f0f0f0f0-gobump" {
+			f.threads[i].DoneAt = at.Add(time.Minute)
+		}
+	}
+	f.mu.Unlock()
+	a.threads.Set(f.Threads())
+	u.Settle()
+	if !u.Has("card-f0f0f0f0-gobump") || !u.Has("board-done-clear") {
+		t.Fatal("a card finished after the clear doesn't show")
+	}
+}
+
+// A card cleared on its own shows again when it finishes again (restored, then done).
+func TestClearedFromBoard(t *testing.T) {
+	th := worker("a", core.StatusMerged)
+	th.DoneAt = time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	s := core.Settings{BoardClearedCards: map[string]string{"a": th.DoneAt.Format(time.RFC3339Nano)}}
+	if !clearedFromBoard(s, th) {
+		t.Fatal("the cleared card shows")
+	}
+	th.DoneAt = th.DoneAt.Add(time.Hour)
+	if clearedFromBoard(s, th) {
+		t.Fatal("the card finished again but stays cleared")
+	}
+	if s.BoardClearedAt = th.DoneAt; !clearedFromBoard(s, th) {
+		t.Fatal("clearing the column leaves it")
+	}
+}
