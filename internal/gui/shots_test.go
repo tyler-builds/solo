@@ -41,6 +41,8 @@ func TestShots(t *testing.T) {
 		"scrolled-up":                  "orch-transcript",
 		"scrolled-up-thread":           "thread-c3d4e5f6-forms-transcript",
 	}
+	// A page scrolled down to its end once the window is up, by its key.
+	scrollDown := map[string]string{"settings-prs-merging": "settings-page-prs"}
 	// Text selected once the window is up, by its start: the Quote button floats by it.
 	selecting := map[string]string{"quote-select": "The settings migration is done"}
 	// Text typed in a composer (by its text area's key) once the window is up: the "/" and "@" lists.
@@ -412,6 +414,7 @@ func TestShots(t *testing.T) {
 		}},
 		{"tall-settings-history", func(a *App, f *fakeBackend) { a.settingsTab = "history"; a.settings.Set(true) }},
 		{"settings-models", func(a *App, f *fakeBackend) { a.settingsTab = "models"; a.settings.Set(true) }},
+		{"settings-prs-merging", func(a *App, f *fakeBackend) { a.settingsTab = "prs"; a.settings.Set(true) }},
 		{"settings-git", func(a *App, f *fakeBackend) {
 			f.settings.BranchRules = "feature/<ticket>-<short-summary>, lowercase, under 50 characters. fix/ for bug fixes."
 			f.settings.RepoBranchRules = map[string]string{"/home/dev/code/api": "api-<ticket>-<summary>"}
@@ -601,6 +604,12 @@ func TestShots(t *testing.T) {
 			}
 			if key := scrollUp[sh.name]; key != "" {
 				u.Get(key).Scroll(0, -3000)
+				for i := 0; i < 10; i++ {
+					u.Advance(100 * time.Millisecond)
+				}
+			}
+			if key := scrollDown[sh.name]; key != "" {
+				u.Get(key).Scroll(0, 3000)
 				for i := 0; i < 10; i++ {
 					u.Advance(100 * time.Millisecond)
 				}

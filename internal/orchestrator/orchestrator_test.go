@@ -1063,7 +1063,7 @@ esac
 	setView("DIRTY")
 	c.CheckPRs(ctx)
 	eventually(t, "Solo asked to have it resolved", said(`"Hello" (web): PR #7 (https://github.com/acme/web/pull/7) has merge conflicts with main`,
-		"Have the thread resolve it with message_thread", "merge origin/main into its branch", "not to push or merge the PR itself"))
+		"Have the thread resolve it with message_thread", "merge origin/main into the branch", "not to push or merge the PR itself"))
 	eventually(t, "Solo idle", idle(core.OrchestratorID))
 
 	c.UpdateSettings(func(s *core.Settings) { s.OnChecksFail = core.ChecksNotify })

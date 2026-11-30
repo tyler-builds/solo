@@ -1856,6 +1856,13 @@ func (c *Core) recount(id string) bool {
 		}
 		counts[p.Repo], kinds[p.Repo] = len(files), forge.None
 	}
+	if !v.HasSnapshot {
+		// A turn that merged the base in moves where the branch's changes are counted from.
+		c.advanceBase(ctx, id)
+		if v, ok = c.Thread(id); !ok {
+			return false
+		}
+	}
 	for _, p := range v.Parts {
 		if p.Worktree == "" || p.BaseCommit == "" {
 			continue

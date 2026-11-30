@@ -387,10 +387,7 @@ func (o *Orchestrator) onChange(ch core.Change) {
 				line += " Have the thread fix them with message_thread (it can read the failures with gh pr checks or glab ci view); Solo pushes its new commits to the " + pr.Kind.Noun() + "."
 			}
 		case core.PRConflicts:
-			with, merge := base, "origin/"+base
-			if basePR || base == "" {
-				with, merge = "its base branch", "the "+pr.Kind.Noun()+"'s base branch from origin"
-			}
+			with, merge := core.ConflictsBase(base, pr)
 			line = fmt.Sprintf("%s: %s has merge conflicts with %s, so it can't merge.", label(v), noun, with)
 			if pr.Checks == forge.ChecksFailing {
 				line += fmt.Sprintf(" Its checks failed too: %s.", failedChecks(pr.Failed))
@@ -401,10 +398,9 @@ func (o *Orchestrator) onChange(ch core.Change) {
 			case o.c.Settings().OnChecksFail == core.ChecksNotify:
 				line += " The user handles it themselves: tell them, and don't ask the thread to resolve it."
 			default:
-				line += fmt.Sprintf(" Have the thread resolve it with message_thread: fetch, merge %s into its branch, "+
-					"resolve each conflict so both sides' changes still do what they meant to, run the relevant checks, and commit. "+
+				line += fmt.Sprintf(" Have the thread resolve it with message_thread: %s. "+
 					"Tell it not to push or merge the %s itself: Solo pushes its new commits to the %s when its turn ends.",
-					merge, pr.Kind.Noun(), pr.Kind.Noun())
+					core.ResolveSteps(merge), pr.Kind.Noun(), pr.Kind.Noun())
 			}
 		}
 		o.queue(line)

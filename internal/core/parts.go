@@ -4,6 +4,7 @@ package core
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -67,6 +68,64 @@ func (t *thread) syncRow() {
 	if p0.PR != nil {
 		data, _ := json.Marshal(p0.PR)
 		t.row.PR = string(data)
+	}
+}
+
+// advanceBase moves each of a worker's BaseCommits up to where its branch last took its base branch in
+// (a thread merging the base to resolve its pull request's conflicts, say), as what the branch changes
+// is diffed against it: the file counts, the Changes view, the PR text and the reviewer's diff. Left
+// where it was, they would show everything that landed on the base since as the thread's own work. It
+// never moves backwards or sideways, and leaves alone parts in place (no branch) and a pull request
+// that is its base branch's own, whose base the thread doesn't follow.
+func (c *Core) advanceBase(ctx context.Context, id string) {
+	type spot struct{ repo, worktree, baseBranch, from string }
+	c.mu.Lock()
+	t := c.threads[id]
+	if t == nil || t.row.Kind != store.KindWorker {
+		c.mu.Unlock()
+		return
+	}
+	var todo []spot
+	for _, p := range t.parts {
+		if p.InPlace || p.Worktree == "" || p.BaseBranch == "" || p.BaseCommit == "" || (p.PR != nil && p.PR.Head == p.BaseBranch) {
+			continue
+		}
+		todo = append(todo, spot{p.Repo, p.Worktree, p.BaseBranch, p.BaseCommit})
+	}
+	c.mu.Unlock()
+	moved := map[string]string{}
+	for _, s := range todo {
+		ref := "refs/remotes/origin/" + s.baseBranch
+		if _, err := git.Run(ctx, s.worktree, "rev-parse", "--verify", "-q", ref); err != nil {
+			ref = "refs/heads/" + s.baseBranch
+		}
+		mb, err := git.Run(ctx, s.worktree, "merge-base", "HEAD", ref)
+		if err != nil || mb == "" || mb == s.from {
+			continue
+		}
+		if head, err := git.Run(ctx, s.worktree, "rev-parse", "HEAD"); err != nil || head == mb {
+			continue // the branch is in its base (it landed there, or pushed to it): nothing was taken in
+		}
+		if _, err := git.Run(ctx, s.worktree, "merge-base", "--is-ancestor", s.from, mb); err != nil {
+			continue // the base was rewritten, or the branch started past it: not a merge of the base
+		}
+		moved[s.repo] = mb
+	}
+	if len(moved) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t = c.threads[id]; t == nil {
+		return
+	}
+	for _, s := range todo {
+		if p := t.part(s.repo); p != nil && moved[s.repo] != "" && p.BaseCommit == s.from {
+			p.BaseCommit = moved[s.repo]
+		}
+	}
+	if err := c.saveLocked(t); err != nil {
+		c.log.Warn("core: saving a moved base commit", "thread", id, "err", err)
 	}
 }
 

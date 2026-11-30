@@ -606,6 +606,11 @@ func (c *Core) cardReply(builderID, text string, attachments []string) error {
 // cardSettled acts on the end of a card thread's turn: the lead's block, or the builder's finished
 // work, which goes to the lead for review.
 func (c *Core) cardSettled(id string) {
+	// A builder's turn that merged the base in moves its base commit, before the reviewer is told
+	// where the branch started (the turn's recount does the same, at the same time).
+	actx, acancel := context.WithTimeout(context.Background(), 30*time.Second)
+	c.advanceBase(actx, id)
+	acancel()
 	c.mu.Lock()
 	t := c.threads[id]
 	b, _, cs := c.cardOfLocked(id)
@@ -654,6 +659,12 @@ func (c *Core) cardSettled(id string) {
 	phase := cs.Phase
 	report, errText, base := t.row.Summary, t.row.Error, t.row.BaseCommit
 	rounds, ask, brief, files := cs.Rounds, cs.Ask, cs.Brief, cs.AskFiles
+	var resolved string
+	if cs.Conflicts == CardConflictsResolving && cs.Phase == CardBuilding {
+		resolved = resolvedNote(b)
+		cs.Conflicts = ""
+		c.setCardLocked(b, *cs)
+	}
 	var folder, start string
 	if b.inPlace() {
 		folder, start = b.parts[0].Repo, b.parts[0].Snapshot
@@ -712,6 +723,7 @@ func (c *Core) cardSettled(id string) {
 	case base != "":
 		fmt.Fprintf(&b2, "Its branch started from commit %s. Review the work: git status, git log %s..HEAD, git diff %s.\n", base, base, base)
 	}
+	b2.WriteString(resolved)
 	if len(shots) > 0 {
 		fmt.Fprintf(&b2, "The user sees the %d screenshots in its report under your review, so don't repeat them in it.\n", len(shots))
 	}
@@ -795,6 +807,9 @@ func (c *Core) leadDone(builderID string, r leadReply, rounds int, pending *Pend
 		c.updateCard(builderID, func(cs *CardState) { cs.Rounds++ })
 		c.toBuilder(builderID, r.body, nil)
 	default:
+		if c.conflictsAfterReview(builderID, r) {
+			return
+		}
 		c.updateCard(builderID, func(cs *CardState) {
 			cs.Phase, cs.Need, cs.Review, cs.ReviewAt = CardReview, r.need, r.body, now()
 		})

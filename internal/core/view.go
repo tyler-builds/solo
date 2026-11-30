@@ -175,7 +175,17 @@ type CardState struct {
 	// Kept, on a builder: the repositories remove_repo took off the card whose branch it kept, as it
 	// had commits; add_repo puts such a one back on that branch.
 	Kept []string `json:"kept,omitempty"`
+	// Conflicts, on a builder: CardConflictsWaiting when its pull request came to conflict while the
+	// card was busy or needed the user, so its builder is asked to resolve them at the next plain review;
+	// CardConflictsResolving while the builder's turn resolves them, so the reviewer hears why it ran.
+	Conflicts string `json:"conflicts,omitempty"`
 }
+
+// Where a card stands with its pull request's merge conflicts (CardState.Conflicts).
+const (
+	CardConflictsWaiting   = "waiting"
+	CardConflictsResolving = "resolving"
+)
 
 // CardShot is a screenshot a card's builder reported: the attachment and its caption.
 type CardShot struct {
@@ -412,6 +422,23 @@ const (
 	PRMerged       = "merged"
 	PRClosed       = "closed"
 )
+
+// ConflictsBase names the branch a part's pull request conflicts with, and the ref to merge to resolve
+// them: "main" and "origin/main". Without a base branch, or when the pull request is its base branch's
+// own (it merges into a branch Solo doesn't follow), both fall back to the pull request's base branch.
+func ConflictsBase(baseBranch string, pr *forge.PR) (with, merge string) {
+	if baseBranch == "" || (pr != nil && pr.Head == baseBranch) {
+		return "its base branch", "the pull request's base branch from origin"
+	}
+	return baseBranch, "origin/" + baseBranch
+}
+
+// ResolveSteps is how a pull request's conflicts are resolved, merging merge (ConflictsBase) into the
+// branch: one wording for Solo's line about a thread and a card builder's brief, so the two don't drift.
+func ResolveSteps(merge string) string {
+	return "fetch, merge " + merge + " into the branch, resolve each conflict so both sides' changes still do what they meant to, " +
+		"run the relevant checks, and commit"
+}
 
 // Todo is one entry of the user's to-do list, which Solo keeps as they talk: an outcome the user
 // wants, not a thread. Most have no thread, and Solo ticks them off when it sees they're done. Solo

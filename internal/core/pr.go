@@ -489,8 +489,8 @@ type prRequest struct {
 // project's skills.
 func prPrompt(ctx context.Context, v ThreadView, p PartView, s Settings) prRequest {
 	var r prRequest
-	// The worker's own commits, not Solo's commit of what it left uncommitted.
-	if log, err := git.Run(ctx, p.Worktree, "log", "--format=%s", p.BaseCommit+"..HEAD"); err == nil {
+	// The worker's own commits, not Solo's commit of what it left uncommitted, nor a merge of its base.
+	if log, err := git.Run(ctx, p.Worktree, "log", "--no-merges", "--format=%s", p.BaseCommit+"..HEAD"); err == nil {
 		for _, l := range strings.Split(strings.TrimSpace(log), "\n") {
 			if l != "" && !strings.HasPrefix(l, uncommittedPrefix) {
 				r.subjects = append(r.subjects, l)
@@ -903,10 +903,7 @@ func (c *Core) applyPR(id, repo string, pr forge.PR, event string) {
 	status := t.row.Status
 	multi := len(t.parts) > 1
 	name := filepath.Base(p.Repo)
-	base := p.BaseBranch
-	if base == "" || pr.Head == base {
-		base = "its base branch" // the pull request is its base branch's, which merges somewhere else
-	}
+	base, _ := ConflictsBase(p.BaseBranch, &pr)
 	c.mu.Unlock()
 
 	noun := fmt.Sprintf("%s #%d", pr.Kind.Noun(), pr.Number)
@@ -944,11 +941,15 @@ func (c *Core) applyPR(id, repo string, pr forge.PR, event string) {
 	}
 	c.proposalChecks(id, event)
 	c.notify(Change{Kind: ChangeThread, ThreadID: id, PrevStatus: status, Status: status, PREvent: event, Repo: repo})
+	if event == PRConflicts {
+		c.cardConflicts(id) // Solo doesn't follow cards: a card's builder is told by Go
+	}
 	if conflicts {
 		// A pull request opened or found already conflicting: the next read sees no change, so it is
 		// said now, after the opening.
 		conflictsNotice()
 		c.notify(Change{Kind: ChangeThread, ThreadID: id, PrevStatus: status, Status: status, PREvent: PRConflicts, Repo: repo})
+		c.cardConflicts(id)
 	}
 	if event == PRMerged {
 		c.finishIfLanded(id)
