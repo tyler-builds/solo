@@ -477,7 +477,8 @@ func TestCardOnRepoWithNoCommits(t *testing.T) {
 }
 
 // The screenshots in the builder's report are kept on the card, to show with the review, and the
-// reviewer is told the user sees them. The user's next ask starts without them.
+// reviewer is told the user sees them. They stay with that review while the user's reply is worked on;
+// the review of the reply comes with the screenshots of the builder's reports since, here none.
 func TestCardKeepsBuilderShots(t *testing.T) {
 	e := cardEnv(t)
 	ctx := context.Background()
@@ -506,12 +507,17 @@ func TestCardKeepsBuilderShots(t *testing.T) {
 		t.Error("the reviewer wasn't told the user sees the screenshots")
 	}
 
+	reviewAt := v.Card.ReviewAt
 	if err := e.c.Send(ctx, v.ID, "write more.txt again"); err != nil {
 		t.Fatal(err)
 	}
-	v = waitCard(t, e.c, v.ID, func(v ThreadView) bool { return reviewed(v) && v.Card.Ask == "write more.txt again" })
-	if len(v.Card.Shots) != 0 {
-		t.Fatalf("a new ask kept the old shots %+v", v.Card.Shots)
+	// Until the reply's review replaces it, the last review keeps its screenshots.
+	if now, _ := e.c.Thread(v.ID); now.Card.ReviewAt.Equal(reviewAt) && len(now.Card.Shots) != 1 {
+		t.Fatalf("the reply dropped the review's shots: %+v", now.Card.Shots)
+	}
+	v = waitCard(t, e.c, v.ID, func(v ThreadView) bool { return reviewed(v) && v.Card.ReviewAt.After(reviewAt) })
+	if v.Card.Ask != "write more.txt again" || len(v.Card.Shots) != 0 || len(v.Card.Reported) != 0 {
+		t.Fatalf("the reply's review kept the old shots: %+v", v.Card)
 	}
 }
 

@@ -450,7 +450,8 @@ func (c *Core) updateCard(builderID string, f func(*CardState)) {
 func (c *Core) cardFail(builderID, why string) {
 	c.log.Warn("card", "thread", builderID, "err", why)
 	c.updateCard(builderID, func(cs *CardState) {
-		cs.Phase, cs.Need, cs.Review, cs.ReviewAt = CardReview, BriefNeedBlocked, "⚠ "+why, now()
+		cs.Phase = CardReview
+		cs.setReview(BriefNeedBlocked, "⚠ "+why)
 	})
 }
 
@@ -617,7 +618,7 @@ func (c *Core) cardReply(builderID, text string, attachments []string) error {
 	building := b.inTurn
 	c.mu.Unlock()
 	c.updateCard(builderID, func(cs *CardState) {
-		cs.Ask, cs.AskFiles, cs.AskAt, cs.Rounds, cs.Shots = text, attachments, now(), 0, nil
+		cs.Ask, cs.AskFiles, cs.AskAt, cs.Rounds, cs.Reported = text, attachments, now(), 0, nil
 	})
 	var note string
 	switch {
@@ -711,7 +712,8 @@ func (c *Core) cardSettled(id string) {
 			return
 		case StatusInterrupted:
 			c.updateCard(builderID, func(cs *CardState) {
-				cs.Phase, cs.Need, cs.Review, cs.ReviewAt = CardReview, BriefNeedInput, "Stopped.", now()
+				cs.Phase = CardReview
+				cs.setReview(BriefNeedInput, "Stopped.")
 			})
 			return
 		}
@@ -754,7 +756,8 @@ func (c *Core) cardSettled(id string) {
 	}
 	if status == StatusInterrupted {
 		c.updateCard(builderID, func(cs *CardState) {
-			cs.Phase, cs.Need, cs.Review, cs.ReviewAt = CardReview, BriefNeedInput, "You stopped the builder before it finished.", now()
+			cs.Phase = CardReview
+			cs.setReview(BriefNeedInput, "You stopped the builder before it finished.")
 		})
 		return
 	}
@@ -764,7 +767,7 @@ func (c *Core) cardSettled(id string) {
 	}
 	shots := c.reportShots(report)
 	if len(shots) > 0 {
-		c.updateCard(builderID, func(cs *CardState) { cs.Shots = shots })
+		c.updateCard(builderID, func(cs *CardState) { cs.Reported = shots })
 	}
 	reviewer, made, err := c.reviewerFor(builderID)
 	if err != nil {
@@ -876,8 +879,8 @@ func (c *Core) leadDone(builderID string, r leadReply, rounds int, pending *Pend
 	case "fix":
 		if rounds >= cardMaxRounds {
 			c.updateCard(builderID, func(cs *CardState) {
-				cs.Phase, cs.Need, cs.ReviewAt = CardReview, BriefNeedReview, now()
-				cs.Review = "⚠ Still open after two rounds of fixes:\n" + r.body
+				cs.Phase = CardReview
+				cs.setReview(BriefNeedReview, "⚠ Still open after two rounds of fixes:\n"+r.body)
 			})
 			return
 		}
@@ -898,8 +901,14 @@ func (c *Core) leadDone(builderID string, r leadReply, rounds int, pending *Pend
 // showReview shows the user a lead's review.
 func (c *Core) showReview(builderID string, r leadReply) {
 	c.updateCard(builderID, func(cs *CardState) {
-		cs.Phase, cs.Need, cs.Review, cs.ReviewAt = CardReview, r.need, r.body, now()
+		cs.Phase = CardReview
+		cs.setReview(r.need, r.body)
 	})
+}
+
+// setReview gives the user a new review, with the screenshots the builder reported for it.
+func (cs *CardState) setReview(need, text string) {
+	cs.Need, cs.Review, cs.ReviewAt, cs.Shots = need, text, now(), cs.Reported
 }
 
 // leadTurnStartLocked readies a card's lead for a new turn: a call an earlier turn queued waits as

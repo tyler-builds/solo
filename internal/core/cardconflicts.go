@@ -62,7 +62,7 @@ func (c *Core) conflictsAfterReview(builderID string, r leadReply) bool {
 		c.mu.Unlock()
 		return false
 	}
-	cs.Need, cs.Review, cs.ReviewAt = r.need, r.body, now()
+	cs.setReview(r.need, r.body)
 	text := c.resolveLocked(b, cs)
 	c.mu.Unlock()
 	c.sendResolve(builderID, text)
