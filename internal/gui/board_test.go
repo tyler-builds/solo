@@ -2,6 +2,7 @@ package gui
 
 import (
 	"errors"
+	"image/color"
 	"slices"
 	"strings"
 	"testing"
@@ -533,6 +534,58 @@ func TestCardAtWorkShowsWorking(t *testing.T) {
 			t.Errorf("in place %v: a reviewed card shows as working", inPlace)
 		}
 	}
+}
+
+// A card's review keeps the builder's screenshots once the user replies: while the reply is worked on,
+// the card shows its last review with them, one shown in the review and one under it.
+func TestCardKeepsReviewShotsOnReply(t *testing.T) {
+	f := demoBackend()
+	a, u := newUI(t, f)
+	boardDemo(a, f)
+	const id = "c3d4e5f6-forms"
+	dir := t.TempDir()
+	before := sampleScreenshot(dir, color.RGBA{230, 90, 90, 255})
+	after := sampleScreenshot(dir, color.RGBA{47, 214, 193, 255})
+	card := func(edit func(th *core.ThreadView)) {
+		for i := range f.threads {
+			if th := &f.threads[i]; th.ID == id {
+				cs := *th.Card // a new card each time, as core sends it, so the view sees the change
+				th.Card = &cs
+				edit(th)
+			}
+		}
+		a.setThreads(f.Threads())
+	}
+	card(func(th *core.ThreadView) {
+		th.Card.Review = "The email field no longer covers Save:\n\n![Settings after](" + core.ImageDest(after) + ")"
+		th.Card.Shots = []core.CardShot{{Path: before, Alt: "Settings before"}, {Path: after, Alt: "Settings after"}}
+	})
+	a.openCard(id)
+	shown := func(when string) {
+		t.Helper()
+		u.WaitFor("the screenshots "+when, func() bool {
+			return u.HasRole(access.RoleButton, "View Settings before") && u.HasRole(access.RoleButton, "View Settings after")
+		})
+	}
+	shown("with the review")
+
+	u.Get("card-draft-" + id + "-area").Focus()
+	u.Type("Make Save wider too")
+	u.Press("Enter")
+	for i := 0; i < 100 && !slices.Contains(f.sentTexts(), "Make Save wider too"); i++ {
+		u.Advance(20 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
+	}
+	// As core.cardReply leaves the card: the reply is the ask, its lead is at work, and the last review
+	// keeps its screenshots.
+	card(func(th *core.ThreadView) {
+		th.Card.Ask, th.Card.AskAt, th.Card.Phase = "Make Save wider too", time.Now(), core.CardReplying
+	})
+	u.Settle()
+	if v, _ := a.thread(id); !u.Has("card-view") || !v.Card.CardWorking() || !u.HasName("Solo's last review") {
+		t.Fatal("the card isn't open and at work, with its last review")
+	}
+	shown("after the reply")
 }
 
 // settleSlide runs the clock until the panel's slide has finished: each step waits on a real timer.

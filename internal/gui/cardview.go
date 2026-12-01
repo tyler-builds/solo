@@ -292,9 +292,13 @@ func (a *App) cardOutcome(ctx *ui.Context, th core.ThreadView) ui.Element {
 			}
 		}
 		if cs.Review != "" {
-			box = box.Child(ui.Div().Column().Gap(space1).PaddingTop(space2).BorderEdges(ui.Edges{Top: 1}, t.Border).
-				Child(caption(ctx, "Solo's last review")).
-				Child(a.md(ctx, hardBreaks(cs.Review), viewBases(th), nil)))
+			// The last review keeps its screenshots while the user's reply is worked on.
+			last := ui.Div().Column().Gap(space1).PaddingTop(space2).BorderEdges(ui.Edges{Top: 1}, t.Border).
+				Child(caption(ctx, "Solo's last review"))
+			for _, e := range a.reviewBody(ctx, th, cs.Review) {
+				last = last.Child(e)
+			}
+			box = box.Child(last)
 		}
 		solo = solo.Child(box)
 	} else {
@@ -303,12 +307,9 @@ func (a *App) cardOutcome(ctx *ui.Context, th core.ThreadView) ui.Element {
 		if review == "" {
 			review = "No review yet."
 		}
-		box := ui.Div().Column().Gap(space3).Padding(space3).Radius(radiusL).Border(1, t.Border).
-			Child(a.agentText(ctx, hardBreaks(review), viewBases(th), shotPaths(cs.Shots), shotGallery(cs.Shots)))
-		if shots := unshownShots(cs.Shots, review); len(shots) > 0 {
-			box = box.Child(ui.Div().Column().Gap(space2).PaddingTop(space3).BorderEdges(ui.Edges{Top: 1}, t.Border).
-				Child(caption(ctx, "Screenshots from the builder")).
-				Child(a.imageRow(ctx, shots, shotGallery(cs.Shots))))
+		box := ui.Div().Column().Gap(space3).Padding(space3).Radius(radiusL).Border(1, t.Border)
+		for _, e := range a.reviewBody(ctx, th, review) {
+			box = box.Child(e)
 		}
 		solo = solo.Child(box)
 	}
@@ -318,6 +319,20 @@ func (a *App) cardOutcome(ctx *ui.Context, th core.ThreadView) ui.Element {
 		}
 	}
 	return out.Child(solo)
+}
+
+// reviewBody is a card's review with the builder's screenshots that go with it: those the review shows
+// itself in place, and the others under it.
+func (a *App) reviewBody(ctx *ui.Context, th core.ThreadView, review string) []ui.Element {
+	t := ctx.Theme()
+	shots := th.Card.Shots
+	out := []ui.Element{a.agentText(ctx, hardBreaks(review), viewBases(th), shotPaths(shots), shotGallery(shots))}
+	if rest := unshownShots(shots, review); len(rest) > 0 {
+		out = append(out, ui.Div().Column().Gap(space2).PaddingTop(space3).BorderEdges(ui.Edges{Top: 1}, t.Border).
+			Child(caption(ctx, "Screenshots from the builder")).
+			Child(a.imageRow(ctx, rest, shotGallery(shots))))
+	}
+	return out
 }
 
 // shotPaths are the attachments of a card's screenshots.

@@ -154,9 +154,12 @@ type CardState struct {
 	// Picked: Solo picked the card's folders from the user's words (the board's box names none).
 	Picked bool   `json:"picked,omitempty"`
 	Review string `json:"review,omitempty"` // the lead's latest review, for the user
-	// Shots are the screenshots in the builder's latest report on what the user last asked, shown with
-	// the review. A report without any keeps those of the one before.
-	Shots    []CardShot `json:"shots,omitempty"`
+	// Shots are the screenshots shown with Review: those of Reported when the review was written. They
+	// stay with it while the user's reply is worked on, until the next review replaces both.
+	Shots []CardShot `json:"shots,omitempty"`
+	// Reported are the screenshots in the builder's latest report on what the user last asked, which go
+	// with the next review. A report without any keeps those of the one before.
+	Reported []CardShot `json:"reported,omitempty"`
 	Need     string     `json:"need,omitempty"` // what the review needs from the user: BriefNeedReview, …
 	ReviewAt time.Time  `json:"reviewAt"`
 	// Dir, on a builder: the folder its session and its leads' run in, fixed when its worktrees are
