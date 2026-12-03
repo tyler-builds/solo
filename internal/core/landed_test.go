@@ -473,3 +473,39 @@ func TestReopenedThreadIgnoresItsMergedPR(t *testing.T) {
 	e.c.Close()
 	check(e.open(t), "after a restart")
 }
+
+// A thread marked done with its branch kept, whose work then landed outside Solo (a squash merge), is
+// reopened by a message without showing what already merged as changes, and without being closed as
+// merged again: only new work counts.
+func TestReopenedThreadSkipsWorkAlreadyLanded(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	v, err := e.c.CreateWorker(ctx, WorkerSpec{Repo: "proj", Title: "Hello", Prompt: "write hello.txt hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, e.c, v.ID, StatusIdle)
+	e.c.countChanges(v.ID)
+	if v, _ = e.c.Thread(v.ID); v.Changed != 1 {
+		t.Fatalf("changed %d files", v.Changed)
+	}
+	if err := e.c.Done(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, e.repo, "merge", "-q", "--squash", v.Branch)
+	mustGit(t, e.repo, "commit", "-q", "-m", "squashed")
+
+	if err := e.c.Send(ctx, v.ID, "hello again"); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, e.c, v.ID, StatusIdle)
+	e.c.countChanges(v.ID)
+	e.c.findLanded(ctx, v.ID) // which closed it as merged when the landed work still counted
+	v, _ = e.c.Thread(v.ID)
+	if Finished(v.Status) || !v.DoneAt.IsZero() || v.Changed != 0 || v.Unlanded || !v.CanDone {
+		t.Fatalf("reopened thread %s, done at %v, changed %d, unlanded %v, can be done %v", v.Status, v.DoneAt, v.Changed, v.Unlanded, v.CanDone)
+	}
+	if head := mustGit(t, v.WorktreePath, "rev-parse", "HEAD"); v.Parts[0].BaseCommit != head {
+		t.Fatalf("the reopened branch starts at %s, not where its work landed (%s)", v.Parts[0].BaseCommit, head)
+	}
+}

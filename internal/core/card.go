@@ -787,6 +787,13 @@ func (c *Core) cardSettled(id string) {
 		fmt.Fprintf(&b2, "The builder was last told:\n\n%s\n\n", clipText(strings.TrimSpace(brief), 4000))
 	}
 	fmt.Fprintf(&b2, "The builder %s. Its report:\n\n%s\n\n", state, clipText(strings.TrimSpace(report), 6000))
+	if items, err := c.db.Items(context.Background(), builderID, 400); err == nil {
+		if runs := builderRuns(items); runs != "" {
+			fmt.Fprintf(&b2, "The commands the builder ran after its last edit, from its transcript, with the end of their output:\n\n%s\n\nThese ran on the code as it is: don't run them again.\n\n", runs)
+		} else {
+			b2.WriteString("The builder ran no commands after its last edit.\n\n")
+		}
+	}
 	switch {
 	case folder != "":
 		b2.WriteString(c.reviewSnapshot(builderID, folder, start))
@@ -965,4 +972,82 @@ func (c *Core) cardBuilderAsked(builderID string, qs []agent.Question) {
 	}
 	c.toLead(builderID, CardAnswering, "The builder asks:\n\n"+q.String()+
 		"\nAnswer it with answer_builder if the request and the code settle it. If only the user can decide, call report with need \"input\", asking them in plain words.", nil)
+}
+
+const (
+	builderRunsMax    = 8   // the most of the builder's runs the reviewer is shown
+	builderRunCmdMax  = 400 // how much of a run's command it sees
+	builderRunTailMax = 600 // how much of the end of a run's output it sees
+)
+
+// builderRuns lists the shell commands the builder ran since it was last briefed and after its last
+// file edit, with the end of their output, from its transcript: the reviewer reads what the builder's
+// tests, builds and linters actually said, so it needn't run them again. "" when there are none.
+func builderRuns(items []*store.Item) string {
+	start := 0
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i].Kind == ItemUser {
+			start = i + 1
+			break
+		}
+	}
+	items = items[start:]
+	tasks := map[string]TaskData{} // background runs, by the tool call that started them
+	for _, it := range items {
+		var d TaskData
+		if it.Kind == ItemTask && json.Unmarshal(it.Data, &d) == nil && d.ToolUseID != "" {
+			tasks[d.ToolUseID] = d
+		}
+	}
+	var runs []string
+	for _, it := range items {
+		if it.Kind != ItemTool {
+			continue
+		}
+		var d ToolData
+		if json.Unmarshal(it.Data, &d) != nil {
+			continue
+		}
+		switch d.Name {
+		case "Edit", "MultiEdit", "Write", "NotebookEdit":
+			runs = nil // what ran before this edit says nothing about the code now
+			continue
+		case "Bash", "PowerShell":
+		default:
+			continue
+		}
+		var in struct {
+			Command string `json:"command"`
+		}
+		_ = json.Unmarshal(d.Input, &in)
+		cmd := strings.TrimSpace(in.Command)
+		if cmd == "" {
+			continue
+		}
+		var out string
+		switch task, bg := tasks[d.ID]; {
+		case bg && task.Status != "completed":
+			out = "(it ran in the background, and " + cmpOr(task.Status, "running") + ")"
+		case bg:
+			out = "(it ran in the background and completed; its output isn't in the transcript)"
+		case !d.Done:
+			out = "(it didn't finish)"
+		default:
+			out = strings.TrimSpace(d.Result)
+			if len(out) > builderRunTailMax {
+				out = "…" + out[len(out)-builderRunTailMax:]
+			}
+			if d.IsError {
+				out = "(failed) " + out
+			}
+		}
+		runs = append(runs, fmt.Sprintf("$ %s\n%s", clipText(cmd, builderRunCmdMax), out))
+	}
+	if len(runs) == 0 {
+		return ""
+	}
+	if len(runs) > builderRunsMax {
+		runs = runs[len(runs)-builderRunsMax:]
+	}
+	return strings.Join(runs, "\n\n")
 }

@@ -236,7 +236,7 @@ folder, with a `$exit` marker when its process ends, for debugging and replay te
   (`Unlanded`) asks first, and keeps its branch with its uncommitted edits committed, so nothing is
   lost; **Discard** is what deletes work. Discarding marks it done too. **Restore** recreates the
   worktree at the same path (on the branch if it survived, else a new one from the base branch's head),
-  so the Claude session resumes. A merged or closed PR it lets go of is kept in the part's `PastPRs`,
+  so the Claude session resumes. A surviving branch whose work already landed (its PR merged, or its changes are in the base branch) starts again where it landed (`Part.Landed`, or its head), so what merged doesn't count as changes, nor close it as merged again. A merged or closed PR it lets go of is kept in the part's `PastPRs`,
   and PR discovery never links it again, though its branch has the same name. The user's message to a thread or card that is done (merged,
   discarded or marked done) restores it the same way first (`reopenForMessage`), so its composer stays
   open, and a card then moves to the column its work puts it in.
@@ -482,7 +482,9 @@ attachments must be ones already saved) is a builder, a worker on the threads' m
   (`report` with need `input`). It runs once, so its context, often the largest, is never read again;
   its session is closed when the reviewer takes over.
 - the reviewer is made at the builder's first finished turn and told the user's ask, the brief and the
-  builder's report. It reviews the diff and runs the project's tests, builds and linters itself, then
+  builder's report, with the commands the builder ran after its last edit and the end of their output,
+  from its transcript (`builderRuns`). It reviews the diff and the code around it, and doesn't run those
+  checks again: only one that applies and is missing or failed, and then only the tests the change touches. Then it
   sends the builder back (`send_back`, or `brief_builder` during a review, twice at most in all,
   `cardMaxRounds`) or writes the user a few lines (`report`). From then on it takes the user's replies (turning them into a `brief_builder`) and the
   builder's questions (`answer_builder`).

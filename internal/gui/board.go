@@ -411,26 +411,32 @@ func (a *App) boardCard(ctx *ui.Context, th core.ThreadView, col string) ui.Elem
 		card = card.Border(1, t.Accent)
 	}
 
+	// Collapsed or not, the top line is the chevron's height with everything centered in it, and the
+	// card's top padding is the same, so the title and the chevron stay put as the card folds.
+	line := a.foldSize(ctx)
+	inLine := func(e ui.Element) ui.Element { return ui.Div().Height(ui.Px(line)).Center().Shrink(0).Child(e) }
 	if collapsed {
 		// One line: the status, the title, a dot for the reason the card is in its column, and the time.
 		var why ui.Element
 		if reason != "" {
 			why = dot(reasonColor, 6).Tooltip(reason)
 		}
-		return card.PaddingX(space3).PaddingY(space1).
-			Child(ui.Div().Row().Align(ui.Center).Gap(space2).MinWidth(ui.Px(0)).
+		return card.PaddingX(space3).PaddingY(cardTopPad).
+			Child(ui.Div().Row().Align(ui.Center).Gap(space2).Height(ui.Px(line)).MinWidth(ui.Px(0)).
 				Child(statusMark(ctx, shownStatus(th)).Tooltip(statusLabel(th))).
-				Child(ui.Text(th.Title).FontSize(13).Medium().Truncate().Grow(1).MinWidth(ui.Px(0))).
+				Child(ui.Text(th.Title).FontSize(13).Medium().Truncate().Grow(1).MinWidth(ui.Px(0)).Key("card-title-" + th.ID)).
 				Child(why).
 				Child(ui.If(unread, dot(t.Accent, 7).Tooltip("New since you last looked"))).
 				Child(ui.Text(when).FontSize(11).TextColor(whenColor).NoWrap().Shrink(0)).
 				Child(a.cardFold(ctx, th, true)))
 	}
 
+	// The title may take two lines: its first is centered in the top line, as when collapsed.
 	top := ui.Div().Row().Align(ui.Start).Gap(space2).
-		Child(ui.Div().PaddingTop(3).Child(statusMark(ctx, shownStatus(th)).Tooltip(statusLabel(th)))).
-		Child(ui.Text(th.Title).FontSize(13).Medium().MaxLines(2).Grow(1).MinWidth(ui.Px(0))).
-		Child(ui.If(unread, ui.Div().PaddingTop(5).Child(dot(t.Accent, 7).Tooltip("New since you last looked")))).
+		Child(inLine(statusMark(ctx, shownStatus(th)).Tooltip(statusLabel(th)))).
+		Child(ui.Div().Grow(1).MinWidth(ui.Px(0)).PaddingTop((line - cardTitleLine) / 2).
+			Child(ui.Text(th.Title).FontSize(13).Medium().MaxLines(2).MinWidth(ui.Px(0)).Key("card-title-" + th.ID))).
+		Child(ui.If(unread, inLine(dot(t.Accent, 7).Tooltip("New since you last looked")))).
 		Child(a.cardFold(ctx, th, false))
 
 	meta := []string{repoLabel(th)}
@@ -483,23 +489,35 @@ func (a *App) boardCard(ctx *ui.Context, th core.ThreadView, col string) ui.Elem
 		}
 	}
 
-	return card.Padding(space3).Child(top).Child(metaRow).Child(body)
+	return card.PaddingX(space3).PaddingTop(cardTopPad).PaddingBottom(space3).Child(top).Child(metaRow).Child(body)
+}
+
+const (
+	cardTopPad    = 6  // a board card's padding above its top line, collapsed or not
+	cardTitleLine = 16 // the height of a line of a card's 13px title
+)
+
+// foldSize is the height (and width) of a card's chevron, and so of the card's top line: smaller than a
+// small button with a pointer, so it doesn't make the line taller; a small button's size for fingers.
+func (a *App) foldSize(ctx *ui.Context) float32 {
+	if !a.Touch && !isCompact(ctx) {
+		return 22
+	}
+	return 28
 }
 
 // cardFold is the chevron at the end of a card's top line that collapses the card to that line, or
-// expands it again. A click on it doesn't open the card. With a pointer it is smaller than a small
-// button, so it doesn't make the line taller; with fingers it keeps a small button's size.
+// expands it again, foldSize square. A click on it doesn't open the card.
 func (a *App) cardFold(ctx *ui.Context, th core.ThreadView, collapsed bool) ui.Element {
 	icon, tip := icons.ChevronDown, "Collapse"
 	if collapsed {
 		icon, tip = icons.ChevronRight, "Expand"
 	}
-	b := ui.IconButton(icon).Ghost().Small().Label(tip + " " + th.Title).Tooltip(tip).Key("card-fold-" + th.ID).
+	s := ui.Px(a.foldSize(ctx))
+	return ui.IconButton(icon).Ghost().Small().Label(tip + " " + th.Title).Tooltip(tip).Key("card-fold-" + th.ID).
+		Width(s).Height(s).MinWidth(s).MinHeight(s).
+		Style(ui.Style{Padding: ui.XY((a.foldSize(ctx)-14)/2, 0)}). // centers its 14px icon at this size
 		OnClick(func() { a.foldCard(th.ID) })
-	if !a.Touch && !isCompact(ctx) {
-		b = b.Width(ui.Px(22)).Height(ui.Px(22)).MinWidth(ui.Px(22)).MinHeight(ui.Px(22))
-	}
-	return b
 }
 
 // foldCard collapses a board card to one line, or expands it again. The collapsed cards are kept by
