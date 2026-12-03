@@ -1735,6 +1735,29 @@ func (c *Core) restore(ctx context.Context, threadID, notice string) error {
 			return fmt.Errorf("recreating %s's worktree: %w", p.Name, err)
 		}
 	}
+	// A kept branch whose work landed (its pull request merged, or its changes are in the base branch,
+	// as after a squash merge) would show, from where it started, what is already merged as changes to
+	// land. It starts where it landed instead (Part.Landed, or its head), so only new work counts.
+	landedBase := make([]string, len(v.Parts))
+	for i, p := range v.Parts {
+		if p.InPlace || deferred || made[i].Path == "" || made[i].BaseCommit != "" {
+			continue
+		}
+		merged := p.PR != nil && p.PR.State == forge.StateMerged
+		if merged && p.Landed != "" {
+			landedBase[i] = p.Landed
+			continue
+		}
+		if !merged {
+			c.fetchBase(ctx, p.Repo, p.BaseBranch)
+			if !git.InBase(ctx, made[i].Path, p.BaseBranch) {
+				continue
+			}
+		}
+		if head, err := git.Run(ctx, made[i].Path, "rev-parse", "HEAD"); err == nil {
+			landedBase[i] = strings.TrimSpace(head)
+		}
+	}
 	c.mu.Lock()
 	t := c.threads[threadID]
 	if t == nil {
@@ -1749,6 +1772,8 @@ func (c *Core) restore(ctx context.Context, threadID, notice string) error {
 		p.Worktree, p.changed = made[i].Path, -1
 		if made[i].BaseCommit != "" {
 			p.BaseCommit = made[i].BaseCommit
+		} else if i < len(landedBase) && landedBase[i] != "" {
+			p.BaseCommit, p.Landed = landedBase[i], ""
 		}
 		if p.PR != nil && p.PR.State != forge.StateOpen {
 			if !slices.Contains(p.PastPRs, p.PR.URL) {

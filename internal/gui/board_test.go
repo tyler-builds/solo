@@ -3,6 +3,7 @@ package gui
 import (
 	"errors"
 	"image/color"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -781,9 +782,21 @@ func TestBoardCollapseCard(t *testing.T) {
 		t.Fatalf("the card shows no %q: %q", body, u.Get("card-"+id).Text())
 	}
 	tall := u.Get("card-" + id).Bounds().H
+	// Where the title and the chevron sit in the card, which folding mustn't move.
+	place := func() (title, fold float32) {
+		card := u.Get("card-" + id).Bounds().Y
+		return u.Get("card-title-"+id).Bounds().Y - card, u.Get("card-fold-"+id).Bounds().Y - card
+	}
+	title, fold := place()
+	if f := u.Get("card-fold-" + id).Bounds(); math.Abs(float64(title+cardTitleLine/2-(f.Y-u.Get("card-"+id).Bounds().Y+f.H/2))) > 1 {
+		t.Fatalf("the chevron isn't centered on the title's first line: title at %v, chevron at %v (%vpx)", title, fold, f.H)
+	}
 
 	u.Click("card-fold-" + id)
 	u.Settle()
+	if ct, cf := place(); math.Abs(float64(ct-title)) > 0.5 || math.Abs(float64(cf-fold)) > 0.5 {
+		t.Fatalf("folding moved the title from %v to %v and the chevron from %v to %v", title, ct, fold, cf)
+	}
 	if a.cardOpen.Peek() != "" || a.openID.Peek() != "" {
 		t.Fatal("the chevron opened the card")
 	}

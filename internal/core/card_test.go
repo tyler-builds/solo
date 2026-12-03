@@ -1014,3 +1014,38 @@ func TestMultiRepoThreadLayout(t *testing.T) {
 	v, _ = e.c.Thread(v.ID)
 	check("restored")
 }
+
+// The reviewer is shown the commands the builder ran after its last edit since it was last briefed,
+// with how they ended, and nothing that ran before that edit.
+func TestBuilderRuns(t *testing.T) {
+	bash := func(id, cmd, result string, isErr, done bool) *store.Item {
+		in, _ := json.Marshal(map[string]any{"command": cmd})
+		return item(ItemTool, ToolData{ID: id, Name: "Bash", Input: in, Result: result, IsError: isErr, Done: done})
+	}
+	edit := item(ItemTool, ToolData{Name: "Edit", Input: json.RawMessage(`{"file_path":"/w/a.go"}`), Done: true})
+	items := []*store.Item{
+		item(ItemUser, UserData{Text: "an earlier brief"}),
+		bash("1", "go test ./old", "ok old", false, true),
+		item(ItemUser, UserData{Text: "the latest brief"}),
+		bash("2", "go test ./before-edit", "ok before", false, true),
+		edit,
+		bash("3", "go build ./...", "", false, true),
+		bash("4", "go test ./internal/x", "FAIL x", true, true),
+		bash("5", "go test ./internal/y", "Command running in background", false, true),
+		item(ItemTask, TaskData{ToolUseID: "5", Status: "completed", Background: true}),
+	}
+	got := builderRuns(items)
+	for _, want := range []string{"$ go build ./...", "$ go test ./internal/x\n(failed) FAIL x", "$ go test ./internal/y\n(it ran in the background and completed"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"./old", "before-edit"} {
+		if strings.Contains(got, not) {
+			t.Errorf("%q is listed:\n%s", not, got)
+		}
+	}
+	if got := builderRuns(items[:5]); got != "" {
+		t.Errorf("runs before the last edit are listed: %q", got)
+	}
+}
