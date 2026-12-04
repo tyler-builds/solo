@@ -77,9 +77,8 @@ func TestAttachAnyFile(t *testing.T) {
 			u.Get(tc.attach).Click()
 			waitAttached(u, 1)
 			waitNode(u, access.RoleGroup, "release notes.pdf", false)
-			if !hasNode(u, access.RoleButton, "Remove file") {
-				t.Fatal("the file has no button to remove it")
-			}
+			// While the copy runs the button reads "Stop and remove file"; wait for the copy to finish.
+			waitNode(u, access.RoleButton, "Remove file", false)
 			if !u.Get(tc.area).Focused() {
 				t.Fatalf("after attaching, focus is on %s, not the composer", focusedName(u))
 			}
